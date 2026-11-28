@@ -1,33 +1,35 @@
 const $ = (id) => document.getElementById(id);
 let latestPlan = null;
 
-$("video").addEventListener("change", (e) => {
-  $("videoName").textContent = e.target.files[0]?.name || "Choose a video file";
+$("clips").addEventListener("change", (event) => {
+  const files = [...event.target.files];
+  $("clipsName").textContent = files.length
+    ? files.length + " clip(s): " + files.map(file => file.name).join(", ")
+    : "Choose multiple clips";
+  latestPlan = null;
 });
-$("audio").addEventListener("change", (e) => {
-  $("audioName").textContent = e.target.files[0]?.name || "Choose an audio file";
+$("audio").addEventListener("change", (event) => {
+  $("audioName").textContent = event.target.files[0]?.name || "Choose your music";
+  latestPlan = null;
 });
-$("voiceover").addEventListener("change", (e) => {
-  $("voiceoverName").textContent = e.target.files[0]?.name || "Choose voiceover";
+$("voiceover").addEventListener("change", (event) => {
+  $("voiceoverName").textContent = event.target.files[0]?.name || "Choose voiceover";
 });
-
 document.querySelectorAll("[data-prompt]").forEach((button) =>
-  button.addEventListener("click", () => {
-    $("prompt").value = button.dataset.prompt;
-  })
+  button.addEventListener("click", () => { $("prompt").value = button.dataset.prompt; latestPlan = null; })
 );
 
 function setStatus(message, type = "") {
   $("status").textContent = message;
   $("status").className = "status " + type;
 }
-
 function formData() {
-  const video = $("video").files[0];
-  if (!video) throw new Error("Choose a source video first.");
+  const clips = [...$("clips").files];
+  if (clips.length < 3 || clips.length > 6) throw new Error("Choose between 3 and 6 raw clips.");
+  if (!$("audio").files[0]) throw new Error("Add one phonk or music track.");
   const data = new FormData();
-  data.append("video", video);
-  if ($("audio").files[0]) data.append("audio", $("audio").files[0]);
+  clips.forEach(file => data.append("clips", file, file.name));
+  data.append("audio", $("audio").files[0]);
   if ($("voiceover").files[0]) data.append("voiceover", $("voiceover").files[0]);
   data.append("captions", $("captions").checked ? "true" : "false");
   data.append("caption_language", $("captionLanguage").value);
@@ -35,68 +37,43 @@ function formData() {
   data.append("performance_mode", $("perfMode").value || "auto");
   return data;
 }
-
 async function request(url, data) {
   const response = await fetch(url, { method: "POST", body: data });
   let body;
-  try {
-    body = await response.json();
-  } catch {
-    throw new Error("Server returned an invalid response.");
-  }
+  try { body = await response.json(); }
+  catch { throw new Error("Server returned an invalid response."); }
   if (!response.ok) {
     const detail = body.detail;
-    throw new Error(
-      typeof detail === "string" ? detail : detail?.[0]?.msg || "Request failed."
-    );
+    throw new Error(typeof detail === "string" ? detail : detail?.[0]?.msg || "Request failed.");
   }
   return body;
 }
-
 $("analyze").addEventListener("click", async () => {
   try {
-    $("analyze").disabled = true;
-    $("render").disabled = true;
-    setStatus("Analysing media and detecting beat candidates…");
+    $("analyze").disabled = true; $("render").disabled = true;
+    setStatus("Checking clips, joining a low-resolution preview and analysing music beats…");
     const result = await request("/api/analyze", formData());
     latestPlan = result.plan;
-    $("plan").textContent = JSON.stringify(result.plan, null, 2);
-    $("beatCount").textContent =
-      result.beat_markers.length + " BEAT CANDIDATES" + (result.bpm_estimate ? " · ~" + result.bpm_estimate + " BPM" : "");
-    setStatus("Timeline generated. Review the plan, then render when ready.", "ok");
-  } catch (error) {
-    setStatus(error.message, "error");
-  } finally {
-    $("analyze").disabled = false;
-    $("render").disabled = false;
-  }
+    $("plan").textContent = JSON.stringify({source: result.source, bpm: result.bpm_estimate, confidence: result.beat_confidence, plan: result.plan}, null, 2);
+    $("beatCount").textContent = (result.source?.clip_count || 0) + " CLIPS · " +
+      result.beat_markers.length + " BEATS" + (result.bpm_estimate ? " · ~" + result.bpm_estimate + " BPM" : "");
+    setStatus("Timeline ready. Clip boundaries are " + (result.source?.beat_synced ? "snapped to the music beat." : "not beat-snapped (BPM unavailable)."), "ok");
+  } catch (error) { setStatus(error.message, "error"); }
+  finally { $("analyze").disabled = false; $("render").disabled = false; }
 });
-
 $("render").addEventListener("click", async () => {
   try {
-    $("render").disabled = true;
-    $("analyze").disabled = true;
-    setStatus("Rendering with libx264 (CPU only). This can take a few minutes…");
+    $("render").disabled = true; $("analyze").disabled = true;
+    setStatus("Rendering your montage with CPU-only FFmpeg. 3 GB mode can take longer…");
     const data = formData();
     if (latestPlan) data.append("plan", JSON.stringify(latestPlan));
     const result = await request("/api/render", data);
     $("download").href = result.download_url;
     $("download").classList.remove("hidden");
-    $("plan").textContent = JSON.stringify(result.plan, null, 2);
-    const mode = result.performance ? result.performance.label : "CPU";
+    $("plan").textContent = JSON.stringify({source: result.source, performance: result.performance, audio_mix: result.audio_mix, quality_check: result.quality_check, plan: result.plan}, null, 2);
     const qc = result.quality_check?.status || "QC unavailable";
-    const audioNote = result.audio_mix?.ducking ? " · voice/music ducking" : "";
-    const captionNote = result.captions ? " · captions burned" : "";
-    setStatus(
-      "Export ready · " +
-        (result.size_bytes / 1024 / 1024).toFixed(1) +
-        " MB · " + mode + " · QC " + qc + audioNote + captionNote,
-      "ok"
-    );
-  } catch (error) {
-    setStatus(error.message, "error");
-  } finally {
-    $("render").disabled = false;
-    $("analyze").disabled = false;
-  }
+    setStatus("Export ready · " + (result.size_bytes / 1024 / 1024).toFixed(1) +
+      " MB · " + (result.performance?.label || "CPU") + " · QC " + qc, "ok");
+  } catch (error) { setStatus(error.message, "error"); }
+  finally { $("render").disabled = false; $("analyze").disabled = false; }
 });

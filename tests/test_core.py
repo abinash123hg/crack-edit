@@ -1,6 +1,7 @@
 import unittest
 
 from backend.core.planner import build_plan
+from backend.core.media import snap_duration_to_beat
 
 
 class PlannerTests(unittest.TestCase):
@@ -43,59 +44,30 @@ class PlannerTests(unittest.TestCase):
             "led-sign reel-frame"
         )
         effects = build_plan(10, prompt, [])["effects"]
-        expected = (
-            "dot_reveal",
-            "locked_on",
-            "huge_strike",
-            "lineup",
-            "glass_widgets",
-            "rabbit_hole",
-            "pause_point",
-            "apple_toggles",
-            "messages",
-            "swipe",
-            "shortcut_rain",
-            "check_pills",
-            "led_sign",
-            "reel_frame",
-        )
-        for effect in expected:
+        for effect in (
+            "dot_reveal", "locked_on", "huge_strike", "lineup", "glass_widgets",
+            "rabbit_hole", "pause_point", "apple_toggles", "messages", "swipe",
+            "shortcut_rain", "check_pills", "led_sign", "reel_frame",
+        ):
             self.assertIn(effect, effects)
 
-    def test_new_v03_effects(self):
-        prompt = (
-            "camera punch whip pan kinetic type depth reveal organic "
-            "tactile soft glow impact flash lens blur"
-        )
+    def test_new_creator_effects(self):
+        prompt = "camera punch whip pan kinetic type depth reveal organic tactile soft glow impact flash lens blur"
         effects = build_plan(12, prompt, [1, 2, 3])["effects"]
-        for effect in (
-            "camera_punch",
-            "whip_pan",
-            "kinetic_type",
-            "depth_reveal",
-            "organic_motion",
-            "tactile",
-            "soft_glow",
-            "impact_flash",
-            "lens_blur",
-        ):
+        for effect in ("camera_punch", "whip_pan", "kinetic_type", "depth_reveal", "organic_motion", "tactile", "soft_glow", "impact_flash", "lens_blur"):
             self.assertIn(effect, effects)
 
     def test_older_creator_effect_aliases_are_supported(self):
-        effects = build_plan(
-            10,
-            "backdrop-word spotlight lean-in match-cut slow-push wave-trim",
-            [1, 2, 3],
-        )["effects"]
-        for effect in (
-            "backdrop_word",
-            "spotlight",
-            "lean_in",
-            "match_cut",
-            "slow_push",
-            "wave_trim",
-        ):
+        effects = build_plan(10, "backdrop-word spotlight lean-in match-cut slow-push wave-trim", [1, 2, 3])["effects"]
+        for effect in ("backdrop_word", "spotlight", "lean_in", "match_cut", "slow_push", "wave_trim"):
             self.assertIn(effect, effects)
+
+    def test_clip_duration_snaps_down_to_full_beats(self):
+        self.assertEqual(snap_duration_to_beat(5.9, 0.5), 5.5)
+        self.assertEqual(snap_duration_to_beat(5.2, 0.5), 5.0)
+
+    def test_clip_duration_never_expands(self):
+        self.assertEqual(snap_duration_to_beat(0.3, 0.5), 0.3)
 
 
 if __name__ == "__main__":
