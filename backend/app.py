@@ -22,7 +22,7 @@ WORK = ROOT / "tmp"
 WORK.mkdir(exist_ok=True)
 
 MAX_JOBS = 10
-JOB_MAX_AGE_SECONDS = 30 * 60  # 30 minutes — auto storage cleaner
+JOB_MAX_AGE_SECONDS = 30 * 60  # 30 minutes
 
 app = FastAPI(
     title="CRACK EDIT",
@@ -33,7 +33,6 @@ app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
 
 
 def _cleanup_old_jobs() -> None:
-    """Delete jobs older than 30 minutes so low-storage laptops stay clean."""
     try:
         now = time.time()
         for folder in list(WORK.iterdir()):
@@ -44,7 +43,6 @@ def _cleanup_old_jobs() -> None:
                     shutil.rmtree(folder, ignore_errors=True)
             except OSError:
                 pass
-        # Also keep only the newest MAX_JOBS
         folders = sorted(
             [p for p in WORK.iterdir() if p.is_dir()],
             key=lambda p: p.stat().st_mtime,
@@ -85,7 +83,7 @@ def get_profile(mode: str = "auto"):
 async def save_upload(upload: UploadFile, folder: Path, kind: str) -> Path:
     name = Path(upload.filename or "").name
     ext = Path(name).suffix.lower()
-    if ext not in (AUDIO_EXTS if kind == "audio" else {".mp4", ".mov", ".mkv", ".webm", ".m4v"}):
+    if ext not in (AUDIO_EXTS if kind == "audio" else else {".mp4", ".mov", ".mkv", ".webm", ".m4v"}):
         raise MediaError(f"Unsupported {kind} file extension.")
     destination = folder / f"{kind}{ext}"
     total = 0
@@ -135,7 +133,7 @@ async def analyze(
         }
     except (MediaError, OSError) as exc:
         shutil.rmtree(folder, ignore_errors=True)
-        raise HTTPException(status_code=400, detail=str(exc)) from exp
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/render")
@@ -171,7 +169,7 @@ async def render(
                 beats = detect_beats(video_path, info["duration"]) if has_audio else []
             edit_plan = build_plan(info["duration"], prompt, beats)
 
-        force = None if performance_mode == "auto" else performance_mode
+        force = None if performance_mode in ("", "auto") else performance_mode
         output = folder / "crack-edit-export.mp4"
         used_profile = render_video(video_path, audio_path, output, edit_plan, force)
 
@@ -185,7 +183,7 @@ async def render(
         }
     except (MediaError, OSError) as exc:
         shutil.rmtree(folder, ignore_errors=True)
-        raise HTTPException(status_code=400, detail=str(exc)) from exp
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/download/{job_id}")

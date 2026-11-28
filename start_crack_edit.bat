@@ -5,18 +5,19 @@ cd /d "%~dp0"
 echo.
 echo  ========================================
 echo   CRACK EDIT  v0.4.0
-echo   Local prompt-assisted video editor
+echo   100%% CPU-Only Local Video Editor
 echo  ========================================
 echo.
 
-REM ---- Check Python ----
+REM ---- 1. Check Python ----
 where py >nul 2>nul
 if errorlevel 1 (
   where python >nul 2>nul
   if errorlevel 1 (
     echo  Python is not installed or not on PATH.
-    echo  Download it from: https://www.python.org/downloads/
-    echo  IMPORTANT: check "Add Python to PATH" during install.
+    echo  Download Python 3.12+ from:
+    echo  https://www.python.org/downloads/
+    echo  IMPORTANT: check "Add python.exe to PATH" during install.
     echo.
     pause
     exit /b 1
@@ -28,7 +29,7 @@ if errorlevel 1 (
   if errorlevel 1 set "PY=py"
 )
 
-REM ---- Create / activate venv ----
+REM ---- 2. Create / activate venv ----
 if not exist ".venv\Scripts\python.exe" (
   echo  Creating virtual environment...
   %PY% -m venv .venv
@@ -40,35 +41,34 @@ if not exist ".venv\Scripts\python.exe" (
 )
 call .venv\Scripts\activate.bat
 
-REM ---- Install dependencies ----
-echo  Checking dependencies...
+REM ---- 3. Install packages ----
+echo  Checking packages...
 python -m pip install --upgrade pip >nul 2>nul
 pip install -r requirements.txt
 if errorlevel 1 (
-  echo  Failed to install requirements.
+  echo  Package install failed.
   pause
   exit /b 1
 )
 
-REM ---- FFmpeg check (PATH or imageio-ffmpeg fallback) ----
+REM ---- 4. FFmpeg check (PATH or imageio-ffmpeg fallback later) ----
 where ffmpeg >nul 2>nul
 if errorlevel 1 (
-  echo  System FFmpeg not found on PATH.
-  echo  Will use imageio-ffmpeg fallback (bundled binary).
-  echo  For best performance install system FFmpeg later.
   echo.
-) else (
-  echo  FFmpeg found on PATH.
+  echo  FFmpeg not found on PATH.
+  echo  The app will try imageio-ffmpeg as fallback.
+  echo  For best results install FFmpeg:
+  echo  https://ffmpeg.org/download.html
+  echo.
 )
 
+REM ---- 5. Start server + open browser ----
 echo.
 echo  Starting server at http://127.0.0.1:8765
 echo  Press Ctrl+C to stop.
 echo.
 
-REM Open browser after a short delay
-start "" cmd /c "timeout /t 2 /nobreak >nul && start http://127.0.0.1:8765"
-
+start "" http://127.0.0.1:8765
 uvicorn backend.app:app --host 127.0.0.1 --port 8765
 
 endlocal

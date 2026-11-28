@@ -26,6 +26,7 @@ function formData() {
   data.append("video", video);
   if ($("audio").files[0]) data.append("audio", $("audio").files[0]);
   data.append("prompt", $("prompt").value);
+  data.append("performance_mode", $("perfMode").value || "auto");
   return data;
 }
 
@@ -56,10 +57,7 @@ $("analyze").addEventListener("click", async () => {
     $("plan").textContent = JSON.stringify(result.plan, null, 2);
     $("beatCount").textContent =
       result.beat_markers.length + " BEAT CANDIDATES";
-    setStatus(
-      "Timeline generated. Review the plan, then render when ready.",
-      "ok"
-    );
+    setStatus("Timeline generated. Review the plan, then render when ready.", "ok");
   } catch (error) {
     setStatus(error.message, "error");
   } finally {
@@ -72,15 +70,19 @@ $("render").addEventListener("click", async () => {
   try {
     $("render").disabled = true;
     $("analyze").disabled = true;
-    setStatus("Rendering with FFmpeg. This can take a few minutes on CPU…");
+    setStatus("Rendering with libx264 (CPU only). This can take a few minutes…");
     const data = formData();
     if (latestPlan) data.append("plan", JSON.stringify(latestPlan));
     const result = await request("/api/render", data);
     $("download").href = result.download_url;
     $("download").classList.remove("hidden");
     $("plan").textContent = JSON.stringify(result.plan, null, 2);
+    const mode = result.performance ? result.performance.label : "CPU";
     setStatus(
-      "Export ready · " + (result.size_bytes / 1024 / 1024).toFixed(1) + " MB",
+      "Export ready · " +
+        (result.size_bytes / 1024 / 1024).toFixed(1) +
+        " MB · " +
+        mode,
       "ok"
     );
   } catch (error) {
