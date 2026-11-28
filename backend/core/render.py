@@ -26,8 +26,8 @@ def _creator_overlays(chain: list[str], effects: set[str], duration: float, titl
         chain.append("drawgrid=w=42:h=42:t=1:c=white@0.16")
     if "locked_on" in effects:
         chain.extend([
-            "drawbox=x=w/2-2:y=h/2-48:w=4:h=96:color=0x75F3FF@0.9:t=fill",
-            "drawbox=x=w/2-48:y=h/2-2:w=96:h=4:color=0x75F3FF@0.9:t=fill",
+            "drawbox=x=iw/2-2:y=ih/2-48:w=4:h=96:color=0x75F3FF@0.9:t=fill",
+            "drawbox=x=iw/2-48:y=ih/2-2:w=96:h=4:color=0x75F3FF@0.9:t=fill",
             _draw("TARGET LOCKED", 22, "0x75F3FF", y="h*0.68")
         ])
     if "huge_strike" in effects:
@@ -40,8 +40,8 @@ def _creator_overlays(chain: list[str], effects: set[str], duration: float, titl
         ])
     if "glass_widgets" in effects:
         chain.extend([
-            "drawbox=x=w*0.06:y=h*0.08:w=w*0.38:h=82:color=0xB8EFFF@0.18:t=fill",
-            "drawbox=x=w*0.06:y=h*0.08:w=w*0.38:h=82:color=white@0.48:t=2",
+            "drawbox=x=iw*0.06:y=ih*0.08:w=iw*0.38:h=82:color=0xB8EFFF@0.18:t=fill",
+            "drawbox=x=iw*0.06:y=ih*0.08:w=iw*0.38:h=82:color=white@0.48:t=2",
             _draw("LIVE  /  CREATOR MODE", 20, "white", x="w*0.09", y="h*0.12")
         ])
     if "rabbit_hole" in effects:
@@ -53,20 +53,20 @@ def _creator_overlays(chain: list[str], effects: set[str], duration: float, titl
         ])
     if "apple_toggles" in effects:
         chain.extend([
-            "drawbox=x=w*0.72:y=h*0.12:w=100:h=42:color=white@0.92:t=fill",
-            "drawbox=x=w*0.72+58:y=h*0.12+5:w=32:h=32:color=0x35C96B:t=fill",
+            "drawbox=x=iw*0.72:y=ih*0.12:w=100:h=42:color=white@0.92:t=fill",
+            "drawbox=x=iw*0.72+58:y=ih*0.12+5:w=32:h=32:color=0x35C96B:t=fill",
             _draw("ON", 19, "0x35C96B", x="w*0.74", y="h*0.15")
         ])
     if "messages" in effects:
         chain.extend([
-            "drawbox=x=w*0.07:y=h*0.66:w=w*0.56:h=54:color=0x28333D@0.92:t=fill",
+            "drawbox=x=iw*0.07:y=ih*0.66:w=iw*0.56:h=54:color=0x28333D@0.92:t=fill",
             _draw("New idea? Let's make it happen.", 21, "white", x="w*0.10", y="h*0.69"),
-            "drawbox=x=w*0.32:y=h*0.76:w=w*0.60:h=54:color=0x176B58@0.94:t=fill",
+            "drawbox=x=iw*0.32:y=ih*0.76:w=iw*0.60:h=54:color=0x176B58@0.94:t=fill",
             _draw("On it. Watch this.", 21, "white", x="w*0.36", y="h*0.79")
         ])
     if "swipe" in effects:
         chain.extend([
-            "drawbox=x=w*0.16:y=h*0.51:w=w*0.68:h=5:color=0xC8FF55@0.9:t=fill",
+            "drawbox=x=iw*0.16:y=ih*0.51:w=iw*0.68:h=5:color=0xC8FF55@0.9:t=fill",
             _draw("SWIPE  >>>", 24, "0xC8FF55", y="h*0.54")
         ])
     if "shortcut_rain" in effects:
@@ -77,7 +77,7 @@ def _creator_overlays(chain: list[str], effects: set[str], duration: float, titl
         ])
     if "check_pills" in effects:
         chain.extend([
-            "drawbox=x=w*0.27:y=h*0.78:w=w*0.46:h=48:color=0x1C8B61@0.94:t=fill",
+            "drawbox=x=iw*0.27:y=ih*0.78:w=iw*0.46:h=48:color=0x1C8B61@0.94:t=fill",
             _draw("✓  DONE  /  APPROVED", 22, "white", y="h*0.80")
         ])
     if "led_sign" in effects:
@@ -96,7 +96,7 @@ def _creator_overlays(chain: list[str], effects: set[str], duration: float, titl
     if "slow_push" in effects:
         chain.append("zoompan=z='min(zoom+0.0007,1.08)':d=1:s=1280x720:fps=30")
     if "wave_trim" in effects:
-        chain.append("drawbox=x=0:y=h-8:w=w*0.72:h=5:color=0x68DCE5@0.9:t=fill")
+        chain.append("drawbox=x=0:y=ih-8:w=iw*0.72:h=5:color=0x68DCE5@0.9:t=fill")
 
 
 def render_video(video: Path, audio: Path | None, output: Path, plan: dict[str, Any]) -> None:
