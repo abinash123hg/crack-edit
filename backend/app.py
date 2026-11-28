@@ -143,7 +143,7 @@ async def render(
                 edit_plan = json.loads(plan)
                 if not isinstance(edit_plan, dict) or float(edit_plan.get("duration", 0)) > 30:
                     raise ValueError("Invalid duration")
-            except (json.JSONDecodeError, ValueError, TypeError) as exc:
+            except (json.JSONDecodeError, ValueError, TypeError) as exp:
                 raise MediaError("Invalid edit plan. Analyse again before rendering.") from exp
         else:
             if audio_path:

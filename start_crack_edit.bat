@@ -28,7 +28,7 @@ if errorlevel 1 (
 )
 
 echo.
-echo  CRACK EDIT v0.2.0
+echo  CRACK EDIT v0.3.0
 echo  Opening http://127.0.0.1:8765
 echo  Press Ctrl+C to stop the server.
 echo.

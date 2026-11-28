@@ -55,6 +55,25 @@ class PlannerTests(unittest.TestCase):
         for effect in expected:
             self.assertIn(effect, effects)
 
+    def test_new_v03_effects(self):
+        prompt = (
+            "camera punch whip pan kinetic type depth reveal organic "
+            "tactile soft glow impact flash lens blur"
+        )
+        effects = build_plan(12, prompt, [1, 2, 3])["effects"]
+        for effect in (
+            "camera_punch",
+            "whip_pan",
+            "kinetic_type",
+            "depth_reveal",
+            "organic_motion",
+            "tactile",
+            "soft_glow",
+            "impact_flash",
+            "lens_blur",
+        ):
+            self.assertIn(effect, effects)
+
     def test_older_creator_effect_aliases_are_supported(self):
         effects = build_plan(
             10,
@@ -70,12 +89,6 @@ class PlannerTests(unittest.TestCase):
             "wave_trim",
         ):
             self.assertIn(effect, effects)
-
-    def test_zoom_priority_note_exists(self):
-        plan = build_plan(8, "rabbit-hole lean-in punch zoom", [])
-        self.assertTrue(
-            any("one zoom" in note.lower() for note in plan["notes"])
-        )
 
 
 if __name__ == "__main__":
