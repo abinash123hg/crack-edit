@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import subprocess
 from pathlib import Path
@@ -67,3 +68,68 @@ def check_video(path: Path) -> dict[str, Any]:
     if not any(s.get("codec_type") == "video" for s in streams):
         raise MediaError("The uploaded file does not contain a video stream.")
     return info
+
+
+def snap_duration_to_beat(duration: float, beat_interval: float | None) -> float:
+    """Trim a clip down to a whole number of beats without ever extending it."""
+    if not beat_interval or beat_interval <= 0 or duration <= beat_interval:
+        return duration
+    snapped = math.floor((duration + 1e-6) / beat_interval) * beat_interval
+    return round(snapped if snapped >= beat_interval else duration, 3)
+
+
+def join_video_clips(
+    clips: list[Path],
+    output: Path,
+    beat_interval: float | None = None,
+    width: int = 480,
+    height: int = 854,
+    fps: int = 24,
+) -> dict[str, Any]:
+    """Join short clips into a normalized, silent, low-memory vertical source."""
+    if not 3 <= len(clips) <= 6:
+        raise MediaError("Quick Edit needs between 3 and 6 raw clips.")
+    require_binary("ffmpeg")
+    infos = [check_video(path) for path in clips]
+    durations = []
+    for info in infos:
+        duration = float(info["duration"])
+        if duration > 6.15:
+            raise MediaError("Each raw clip must be 6 seconds or shorter.")
+        durations.append(snap_duration_to_beat(duration, beat_interval))
+    total = sum(durations)
+    if total > 36.0:
+        raise MediaError("The combined Quick Edit duration cannot exceed 36 seconds.")
+
+    inputs: list[str] = []
+    filters: list[str] = []
+    labels: list[str] = []
+    for index, (path, duration) in enumerate(zip(clips, durations)):
+        inputs.extend(["-i", str(path)])
+        label = f"v{index}"
+        filters.append(
+            f"[{index}:v]trim=duration={duration:.3f},setpts=PTS-STARTPTS,"
+            f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+            f"crop={width}:{height},fps={fps},setsar=1,format=yuv420p[{label}]"
+        )
+        labels.append(f"[{label}]")
+    filters.append(f"{''.join(labels)}concat=n={len(clips)}:v=1:a=0[outv]")
+    command = [
+        "ffmpeg", "-y", "-v", "error", "-threads", "1", *inputs,
+        "-filter_complex", ";".join(filters), "-map", "[outv]", "-an",
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+        "-threads", "1", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+        str(output),
+    ]
+    run(command, timeout=900)
+    if not output.exists() or output.stat().st_size == 0:
+        raise MediaError("Quick Edit could not create the joined source video.")
+    return {
+        "clip_count": len(clips),
+        "clip_durations": durations,
+        "duration": round(total, 3),
+        "beat_synced": bool(beat_interval),
+        "beat_interval": round(beat_interval, 4) if beat_interval else None,
+        "resolution": f"{width}x{height}",
+        "fps": fps,
+    }
