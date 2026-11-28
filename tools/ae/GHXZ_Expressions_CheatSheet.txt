@@ -1,0 +1,129 @@
+GHXZ EXPRESSIONS CHEAT SHEET
+============================
+Native After Effects expressions only.
+No plugins required.
+
+How to use:
+1. Select the property (Position, Scale, Rotation, etc.)
+2. Alt + Click (Windows) / Option + Click (Mac) the stopwatch
+3. Paste the expression
+4. Make sure the layer (or a parent) has markers named "BEAT" or any markers
+
+--------------------------------------------------------------------
+1. MARKER-TRIGGERED IMPACT SHAKE
+   Property: Position
+--------------------------------------------------------------------
+var n = 0;
+if (marker.numKeys > 0){
+  n = marker.nearestKey(time).index;
+  if (marker.key(n).time > time) n--;
+}
+if (n > 0){
+  var t = time - marker.key(n).time;
+  var amp = 28;          // shake strength (pixels)
+  var freq = 13;         // oscillation speed
+  var decay = 5.5;       // how fast it dies
+  var wiggleX = Math.sin(freq * t * 2 * Math.PI) * amp * Math.exp(-decay * t);
+  var wiggleY = Math.cos(freq * t * 2 * Math.PI) * amp * 0.7 * Math.exp(-decay * t);
+  value + [wiggleX, wiggleY];
+} else {
+  value;
+}
+
+--------------------------------------------------------------------
+2. MARKER-TRIGGERED BEAT ZOOM PUNCH
+   Property: Scale
+--------------------------------------------------------------------
+var n = 0;
+if (marker.numKeys > 0){
+  n = marker.nearestKey(time).index;
+  if (marker.key(n).time > time) n--;
+}
+if (n > 0){
+  var t = time - marker.key(n).time;
+  var punch = 18;        // max extra scale %
+  var decay = 6.5;
+  var s = punch * Math.exp(-decay * t);
+  value + [s, s];
+} else {
+  value;
+}
+
+--------------------------------------------------------------------
+3. MARKER-TRIGGERED WHIP ROTATION
+   Property: Rotation
+--------------------------------------------------------------------
+var n = 0;
+if (marker.numKeys > 0){
+  n = marker.nearestKey(time).index;
+  if (marker.key(n).time > time) n--;
+}
+if (n > 0){
+  var t = time - marker.key(n).time;
+  var amp = 12;          // max rotation degrees
+  var decay = 7.0;
+  amp * Math.exp(-decay * t) * Math.sin(t * 18);
+} else {
+  value;
+}
+
+--------------------------------------------------------------------
+4. BEAT-SYNCED EXPOSURE FLASH
+   Property: Exposure (on native "Exposure" effect)
+--------------------------------------------------------------------
+var n = 0;
+if (marker.numKeys > 0){
+  n = marker.nearestKey(time).index;
+  if (marker.key(n).time > time) n--;
+}
+if (n > 0){
+  var t = time - marker.key(n).time;
+  var flash = 1.6;       // peak exposure
+  var decay = 9.0;
+  flash * Math.exp(-decay * t);
+} else {
+  0;
+}
+
+--------------------------------------------------------------------
+5. SMOOTH CONTINUOUS CAMERA DRIFT
+   Property: Position (on a Null that controls a 3D Camera)
+--------------------------------------------------------------------
+// Gentle floating drift – great for documentary / essay B-roll
+var speed = 0.15;
+var amount = 25;
+value + [
+  Math.sin(time * speed) * amount,
+  Math.cos(time * speed * 0.8) * amount * 0.6
+];
+
+--------------------------------------------------------------------
+6. TIME REMAP VELOCITY SNAP (Guide)
+--------------------------------------------------------------------
+// Native Time Remapping workflow (no expression required for basic use):
+//
+// 1. Right-click layer → Time → Enable Time Remapping
+// 2. Add keyframes on the Time Remap property at the points where speed should change
+// 3. For a hard snap into normal speed:
+//      - Set a keyframe at the start of the ramp (fast value)
+//      - Set another keyframe a few frames later at the normal-speed time
+//      - Select both keys → Easy Ease (F9) or use the Graph Editor for steeper curves
+// 4. Preview: keep Frame Blending OFF (Frame Mix / Pixel Motion)
+// 5. Before final render: enable Frame Blending → Pixel Motion on the layer
+//    for smoother interpolated frames
+//
+// Optional lightweight expression for automatic slight speed variation:
+// (paste on Time Remap property after enabling it)
+//
+// value + Math.sin(time * 3) * 0.02;
+
+--------------------------------------------------------------------
+TIPS
+--------------------------------------------------------------------
+• Always add Motion Tile (Output 200%, Mirror Edges ON) before heavy
+  scale punches so edges never show black.
+• Keep the master QUALITY_GRADE layer disabled while editing.
+• For best performance on low-spec machines: lower preview resolution
+  to Half or Quarter and turn off Motion Blur during editing.
+• Markers can live on a parent Null – child layers will still read them
+  if you use thisComp.layer("GHXZ_BEAT_CONTROL").marker instead of marker.
