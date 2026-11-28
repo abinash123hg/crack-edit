@@ -3,105 +3,67 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>CRACK EDIT — Local Video Studio</title>
+  <title>CRACK EDIT — Quick Edit Studio</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <main class="shell">
     <header class="top">
-      <div class="brand">
-        <span class="mark">CE</span>
-        <div>
-          <b>CRACK EDIT</b>
-          <small>LOCAL · CPU RENDER · v0.6.0</small>
-        </div>
-      </div>
+      <div class="brand"><span class="mark">CE</span><div><b>CRACK EDIT</b><small>LOCAL · CPU RENDER · v0.7.0</small></div></div>
       <span class="pill"><i></i> LOCAL ONLY</span>
     </header>
-
     <section class="hero">
-      <p class="eyebrow">PROMPT-ASSISTED VIDEO EDITING</p>
-      <h1>Your footage.<br><em>Your rhythm.</em></h1>
-      <p class="sub">Fast high-energy edits. Pure CPU. No cloud. No Claude required.</p>
+      <p class="eyebrow">MULTI-CLIP QUICK EDIT</p>
+      <h1>Your clips.<br><em>One rhythm.</em></h1>
+      <p class="sub">Select 3–6 raw clips (each up to 6 seconds), add a phonk/music track, and build a beat-aware vertical edit. No Ollama or cloud AI required.</p>
     </section>
-
     <section class="panel">
-      <div class="section-head">
-        <div><span class="num">01</span><h2>Media</h2></div>
-        <span class="hint">VIDEO · VOICEOVER · MUSIC</span>
-      </div>
-      <div class="upload-grid">
-        <label class="drop" for="video">
-          <span class="drop-icon">▣</span>
-          <b>Source video</b>
-          <small>Required · max 30 seconds</small>
-          <span id="videoName" class="filename">Choose a video file</span>
-          <input id="video" type="file" accept="video/mp4,video/quicktime,video/x-matroska,video/webm">
+      <div class="section-head"><div><span class="num">01</span><h2>Your media</h2></div><span class="hint">3–6 CLIPS · ONE MUSIC TRACK</span></div>
+      <div class="upload-grid quick-grid">
+        <label class="drop" for="clips">
+          <span class="drop-icon">▣</span><b>Raw video clips</b><small>Required · choose 3–6 · each max 6 sec</small>
+          <span id="clipsName" class="filename">Choose multiple clips</span>
+          <input id="clips" type="file" multiple accept="video/mp4,video/quicktime,video/x-matroska,video/webm">
         </label>
         <label class="drop" for="audio">
-          <span class="drop-icon">♫</span>
-          <b>Music / audio</b>
-          <small>Optional · beat analysis</small>
-          <span id="audioName" class="filename">Choose an audio file</span>
+          <span class="drop-icon">♫</span><b>Phonk / music track</b><small>Required · MP3, WAV, M4A, AAC</small>
+          <span id="audioName" class="filename">Choose your music</span>
           <input id="audio" type="file" accept="audio/*">
         </label>
         <label class="drop compact-drop" for="voiceover">
-          <span class="drop-icon">🎙</span>
-          <b>Voiceover</b>
-          <small>Optional · Hindi / English</small>
+          <span class="drop-icon">🎙</span><b>Voiceover</b><small>Optional · Hindi / English</small>
           <span id="voiceoverName" class="filename">Choose voiceover</span>
           <input id="voiceover" type="file" accept="audio/*">
         </label>
       </div>
-
-      <div class="section-head prompt-head">
-        <div><span class="num">02</span><h2>Style prompt</h2></div>
-        <span class="hint">PLAIN LANGUAGE</span>
-      </div>
-      <textarea id="prompt" maxlength="500" placeholder="Example: camera punch, kinetic type, glass, impact flash, title: 'AIFLUX', fade out"></textarea>
-
+      <div class="section-head prompt-head"><div><span class="num">02</span><h2>Editing style</h2></div><span class="hint">OPTIONAL · AUTO STYLE IF BLANK</span></div>
+      <textarea id="prompt" maxlength="500" placeholder="Example: phonk beat sync, camera punch, whip pan, impact flash, sharpen, title: 'AIFLUX'"></textarea>
       <div class="chips">
-        <button data-prompt="camera punch, kinetic type, impact flash, glass-widgets, locked-on, sharpen, fade out">Creator Punch</button>
-        <button data-prompt="cinematic, slow-push, depth reveal, tactile, soft glow, vignette, fade out">Cinematic</button>
-        <button data-prompt="whip pan, kinetic type, neon, led-sign, soft glow, title: 'YOUR TITLE'">Neon Kinetic</button>
-        <button data-prompt="chaos, kinetic type, impact flash, camera punch, sharpen">Chaos / Brainrot</button>
-        <button data-prompt="glass, clean minimal, soft glow, letterbox, fade out">Glass Clean</button>
-        <button data-prompt="organic motion, tactile, film grain, warm tone, letterbox">Organic Film</button>
+        <button data-prompt="phonk beat sync, fast, camera punch, impact flash, sharpen, fade out">Phonk Punch</button>
+        <button data-prompt="phonk beat sync, whip pan, kinetic type, impact flash, sharpen">Whip & Kinetic</button>
+        <button data-prompt="cinematic beat sync, slow push, contrast, vignette, film grain, fade out">Dark Cinematic</button>
+        <button data-prompt="fast beat sync, chaos, camera punch, flash, sharpen">Fast / Aggressive</button>
       </div>
-
-      <div class="section-head" style="margin-top:18px">
-        <div><span class="num">CPU</span><h2>Performance</h2></div>
-      </div>
-      <select id="perfMode" style="width:100%;padding:10px 12px;border-radius:8px;border:1px solid #303b44;background:#0b0f13;color:#eef2f5;font:13px 'DM Sans';margin-bottom:16px">
+      <div class="section-head" style="margin-top:18px"><div><span class="num">CPU</span><h2>Performance</h2></div><span class="hint">3 GB RAM SAFE MODE</span></div>
+      <select id="perfMode" class="perf-select">
         <option value="auto">Auto Detect (recommended)</option>
-        <option value="student">Student Laptop (Fast / Low RAM)</option>
-        <option value="high">High-Power Laptop (Max Quality)</option>
+        <option value="ultra_low">Ultra Low-RAM (3–4 GB · 480p)</option>
+        <option value="student">Student Laptop (720p)</option>
+        <option value="high">High-Power Laptop (1080p)</option>
       </select>
-
       <div class="caption-options">
-        <label><input id="captions" type="checkbox"> Generate and burn Hindi / English captions</label>
+        <label><input id="captions" type="checkbox"> Generate auto-captions (uses extra RAM)</label>
         <select id="captionLanguage" aria-label="Caption language"><option value="auto">Auto detect</option><option value="hi">Hindi</option><option value="en">English</option></select>
       </div>
-      <div class="actions">
-        <button id="analyze" class="secondary">Analyse & build timeline</button>
-        <button id="render" class="primary">Render video <span>↗</span></button>
-      </div>
-      <p id="status" class="status" aria-live="polite">Ready. 100% CPU · private · local only.</p>
+      <div class="actions"><button id="analyze" class="secondary">Analyse beats & timeline</button><button id="render" class="primary">Create my edit <span>↗</span></button></div>
+      <p id="status" class="status" aria-live="polite">Ready · CPU-only · local processing.</p>
     </section>
-
     <section class="panel results">
-      <div class="section-head">
-        <div><span class="num">03</span><h2>Edit plan</h2></div>
-        <span id="beatCount" class="hint">NO ANALYSIS YET</span>
-      </div>
-      <pre id="plan">Timeline will appear here after analysis.</pre>
+      <div class="section-head"><div><span class="num">03</span><h2>Generated edit</h2></div><span id="beatCount" class="hint">WAITING FOR CLIPS</span></div>
+      <pre id="plan">Your clip order, beat estimate and edit settings will appear here.</pre>
       <a id="download" class="download hidden" href="#">Download MP4 export ↗</a>
     </section>
-
-    <footer>
-      CRACK EDIT · PRIVATE · 100% CPU · PYTHON + FFMPEG
-      <span>v0.6.0</span>
-    </footer>
+    <footer>CRACK EDIT · PRIVATE · CPU + FFMPEG <span>v0.7.0</span></footer>
   </main>
   <script src="/static/app.js"></script>
 </body>
