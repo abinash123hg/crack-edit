@@ -48,7 +48,7 @@ def _creator_overlays(chain: list[str], effects: set[str], duration: float, titl
         chain.append("zoompan=z='min(zoom+0.0022,1.22)':d=1:s=1280x720:fps=30")
     if "pause_point" in effects:
         chain.extend([
-            "drawbox=x=w*0.34:y=h*0.43:w=w*0.32:h=76:color=black@0.58:t=fill",
+            "drawbox=x=iw*0.34:y=ih*0.43:w=iw*0.32:h=76:color=black@0.58:t=fill",
             _draw("PAUSE  /  NOTICE THIS", 24, "white", y="h*0.47")
         ])
     if "apple_toggles" in effects:
