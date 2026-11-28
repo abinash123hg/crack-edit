@@ -15,6 +15,10 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(plan["beat_cuts"], [1, 2, 3, 4])
         self.assertGreater(len(plan["segments"]), 1)
 
+    def test_prompt_selects_professional_transition(self):
+        self.assertEqual(build_plan(10, "beat sync cross dissolve", [1, 2, 3])["transition"], "dissolve")
+        self.assertEqual(build_plan(10, "beat sync wipe", [1, 2, 3])["transition"], "wipe")
+
     def test_effects_are_selected(self):
         plan = build_plan(8, "cinematic punch zoom sharpen fade out", [])
         for effect in ("subtle_punch_zoom", "contrast", "sharpen", "fade_out"):

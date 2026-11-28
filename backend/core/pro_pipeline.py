@@ -22,6 +22,7 @@ def _audio_chain(label: str, out: str, duration: float, *, voice: bool) -> str:
         "asetpts=PTS-STARTPTS",
         "aresample=44100",
         "highpass=f=75" if voice else "volume=0.28",
+        f"apad=whole_dur={duration:.3f}",
     ]
     if voice:
         filters.extend(["lowpass=f=16000", "loudnorm=I=-17:TP=-2:LRA=10"])

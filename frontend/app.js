@@ -62,7 +62,7 @@ $("analyze").addEventListener("click", async () => {
     latestPlan = result.plan;
     $("plan").textContent = JSON.stringify(result.plan, null, 2);
     $("beatCount").textContent =
-      result.beat_markers.length + " BEAT CANDIDATES";
+      result.beat_markers.length + " BEAT CANDIDATES" + (result.bpm_estimate ? " · ~" + result.bpm_estimate + " BPM" : "");
     setStatus("Timeline generated. Review the plan, then render when ready.", "ok");
   } catch (error) {
     setStatus(error.message, "error");

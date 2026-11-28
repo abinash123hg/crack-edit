@@ -187,7 +187,14 @@ async def render(
             srt_path = folder / "captions.srt"
             caption_report = transcribe_to_srt(speech_source, srt_path, caption_language)
             burn_subtitles(output, srt_path)
-        qc_report = quality_check(output, float(edit_plan["duration"]))
+        expected_duration = float(edit_plan["duration"])
+        if edit_plan.get("transition", "cut") in ("fade", "dissolve", "wipe", "slide"):
+            segments = edit_plan.get("segments", [])
+            if len(segments) > 1:
+                shortest = min(float(s["end"]) - float(s["start"]) for s in segments)
+                overlap = min(0.25, max(0.06, shortest * 0.35))
+                expected_duration -= overlap * (len(segments) - 1)
+        qc_report = quality_check(output, expected_duration)
 
         return {
             "job_id": job_id,
