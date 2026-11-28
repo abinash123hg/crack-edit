@@ -5,6 +5,7 @@ from typing import Any
 
 
 CREATOR_EFFECTS = {
+    # Original set
     "dot_reveal": ("dot-reveal", "dot reveal", "dotted reveal"),
     "locked_on": ("locked-on", "locked on", "lock-on", "lock on"),
     "huge_strike": ("huge-strike", "huge strike", "impact title"),
@@ -25,16 +26,33 @@ CREATOR_EFFECTS = {
     "match_cut": ("match-cut", "match cut"),
     "slow_push": ("slow-push", "slow push", "slow zoom"),
     "wave_trim": ("wave-trim", "wave trim", "waveform trim"),
+    # New free-tier creator effects (inspired by high-retention YouTube styles)
+    "camera_punch": ("camera punch", "camera-punch", "punch zoom", "hard punch"),
+    "whip_pan": ("whip pan", "whip-pan", "whip", "swipe pan"),
+    "kinetic_type": ("kinetic", "kinetic type", "kinetic typography", "kinetic text"),
+    "depth_reveal": ("depth reveal", "depth-reveal", "depth"),
+    "organic_motion": ("organic", "organic motion", "liquid", "ripple"),
+    "tactile": ("tactile", "tactile texture", "film look", "cinematic grain"),
+    "soft_glow": ("glow", "soft glow", "bloom"),
+    "impact_flash": ("flash", "impact flash", "white flash", "hit flash"),
+    "lens_blur": ("lens blur", "lens-blur", "shallow depth"),
+    "speed_feel": ("speed ramp", "speed-ramp", "speed feel", "time remap"),
 }
 
 
 def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, Any]:
     duration = max(0.1, min(float(duration), 30.0))
     text = (prompt or "").lower()
+
     zoom_out = "zoom out" in text or "pull out" in text
+    # Explicit camera_punch takes priority over generic zoom
+    hard_punch = any(a in text for a in ("camera punch", "camera-punch", "hard punch"))
     zoom_in = (
-        "zoom" in text or "punch" in text or "lean-in" in text or "lean in" in text
-    ) and not zoom_out
+        ("zoom" in text or "punch" in text or "lean-in" in text or "lean in" in text)
+        and not zoom_out
+        and not hard_punch
+    )
+
     fast = any(
         word in text
         for word in (
@@ -45,11 +63,13 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
             "reel",
             "match-cut",
             "match cut",
+            "whip",
+            "kinetic",
         )
     )
-    cinematic = "cinematic" in text
+    cinematic = "cinematic" in text or "documentary" in text or "essay" in text
 
-    # More flexible title parsing
+    # Title parsing
     title_match = re.search(
         r'(?:title|text|caption)\s*[:=]\s*["\']([^"\']{1,70})["\']',
         prompt or "",
@@ -80,12 +100,19 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
         ]
 
     effects: list[str] = []
+
+    if hard_punch:
+        effects.append("camera_punch")
     if zoom_in:
         effects.append("subtle_punch_zoom")
     if zoom_out:
         effects.append("zoom_out")
+
     if cinematic:
         effects.extend(["contrast", "vignette"])
+        if "tactile" not in text and "grain" not in text:
+            effects.append("film_grain")
+
     if "sharpen" in text or "crisp" in text:
         effects.append("sharpen")
     if "fade in" in text:
@@ -96,9 +123,9 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
         effects.append("monochrome")
     if "sepia" in text or "vintage" in text:
         effects.append("sepia")
-    if "blur" in text:
+    if "blur" in text and "lens" not in text:
         effects.append("soft_blur")
-    if "film grain" in text or "grain" in text:
+    if "film grain" in text or ("grain" in text and "tactile" not in text):
         effects.append("film_grain")
     if "warm" in text:
         effects.append("warm_tone")
@@ -119,7 +146,8 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
         if any(alias in text for alias in aliases) and effect not in effects:
             effects.append(effect)
 
-    if "match_cut" in effects and "beat_cuts" not in effects:
+    # Match-cut forces tighter beat cuts
+    if "match_cut" in effects:
         cuts = [t for t in beats if 0.45 <= t < duration - 0.35][:18]
         points = [0.0] + cuts + [round(duration, 3)]
         segments = [
@@ -141,7 +169,7 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
             ]
 
     return {
-        "version": 2,
+        "version": 3,
         "duration": round(duration, 3),
         "prompt": (prompt or "")[:500],
         "beat_count": len(beats),
@@ -155,6 +183,7 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
             "Review beat cuts before export.",
             "Creator overlays are original FFmpeg graphics; they are not copied templates.",
             "Green/blue chroma key is basic color removal, not AI person segmentation.",
-            "Only one zoom style is applied even if multiple zoom keywords appear.",
+            "Only one zoom / camera motion style is applied even if multiple keywords appear.",
+            "New free-tier effects: camera-punch, whip-pan, kinetic-type, depth-reveal, organic, tactile, glow, impact-flash, lens-blur.",
         ],
     }

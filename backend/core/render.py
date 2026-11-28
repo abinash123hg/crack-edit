@@ -25,19 +25,26 @@ def _draw(
     extra: str = "",
 ) -> str:
     safe = _escape_drawtext(text[:70])
-    # fontfile is intentionally omitted so FFmpeg uses the system default.
-    # On Windows this usually works; if drawtext fails, install a free font
-    # or set FONTCONFIG_PATH.
     return (
         f"drawtext=text='{safe}':fontcolor={color}:fontsize={size}"
         f":borderw=2:bordercolor=black@0.65:x={x}:y={y}{extra}"
     )
 
 
-def _pick_zoom(effects: set[str]) -> str | None:
-    """Only one zoompan is allowed — later ones would break the filter graph."""
+def _pick_motion(effects: set[str]) -> str | None:
+    """Exactly one camera / zoom motion style to keep the filter graph valid."""
+    if "camera_punch" in effects:
+        # Hard punch – faster ramp, higher max zoom
+        return "zoompan=z='min(zoom+0.0035,1.28)':d=1:s=1280x720:fps=30"
     if "rabbit_hole" in effects:
         return "zoompan=z='min(zoom+0.0022,1.22)':d=1:s=1280x720:fps=30"
+    if "whip_pan" in effects:
+        # Horizontal whip feel via aggressive zoom + slight crop movement
+        return (
+            "zoompan=z='min(zoom+0.0028,1.18)':"
+            "x='iw/2-(iw/zoom/2)+sin(on/8)*40':"
+            "y='ih/2-(ih/zoom/2)':d=1:s=1280x720:fps=30"
+        )
     if "lean_in" in effects:
         return "zoompan=z='min(zoom+0.0012,1.10)':d=1:s=1280x720:fps=30"
     if "slow_push" in effects:
@@ -56,6 +63,7 @@ def _creator_overlays(
 
     if "dot_reveal" in effects:
         chain.append("drawgrid=w=42:h=42:t=1:c=white@0.16")
+
     if "locked_on" in effects:
         chain.extend(
             [
@@ -64,16 +72,30 @@ def _creator_overlays(
                 _draw("TARGET LOCKED", 22, "0x75F3FF", y="h*0.68"),
             ]
         )
-    if "huge_strike" in effects:
+
+    if "huge_strike" in effects or "kinetic_type" in effects:
+        size = 82 if "kinetic_type" in effects else 78
         chain.append(
             _draw(
                 headline.upper(),
-                78,
+                size,
                 "white",
-                y="h*0.42",
-                extra=":shadowcolor=black@0.8:shadowx=3:shadowy=3",
+                y="h*0.40",
+                extra=":shadowcolor=black@0.85:shadowx=4:shadowy=4",
             )
         )
+        if "kinetic_type" in effects:
+            # Extra layered kinetic feel
+            chain.append(
+                _draw(
+                    headline.upper(),
+                    48,
+                    "0xC8FF55@0.55",
+                    y="h*0.52",
+                    extra=":shadowcolor=black@0.4:shadowx=2:shadowy=2",
+                )
+            )
+
     if "lineup" in effects:
         chain.extend(
             [
@@ -82,6 +104,7 @@ def _creator_overlays(
                 _draw("03  /  REPEAT", 27, "0xC8FF55", x="w*0.12", y="h*0.44"),
             ]
         )
+
     if "glass_widgets" in effects:
         chain.extend(
             [
@@ -90,6 +113,7 @@ def _creator_overlays(
                 _draw("LIVE  /  CREATOR MODE", 20, "white", x="w*0.09", y="h*0.12"),
             ]
         )
+
     if "pause_point" in effects:
         chain.extend(
             [
@@ -97,6 +121,7 @@ def _creator_overlays(
                 _draw("PAUSE  /  NOTICE THIS", 24, "white", y="h*0.47"),
             ]
         )
+
     if "apple_toggles" in effects:
         chain.extend(
             [
@@ -105,6 +130,7 @@ def _creator_overlays(
                 _draw("ON", 19, "0x35C96B", x="w*0.74", y="h*0.15"),
             ]
         )
+
     if "messages" in effects:
         chain.extend(
             [
@@ -114,6 +140,7 @@ def _creator_overlays(
                 _draw("On it. Watch this.", 21, "white", x="w*0.36", y="h*0.79"),
             ]
         )
+
     if "swipe" in effects:
         chain.extend(
             [
@@ -121,6 +148,7 @@ def _creator_overlays(
                 _draw("SWIPE  >>>", 24, "0xC8FF55", y="h*0.54"),
             ]
         )
+
     if "shortcut_rain" in effects:
         chain.extend(
             [
@@ -129,6 +157,7 @@ def _creator_overlays(
                 _draw("SHORTCUTS  /  WORK SMARTER", 18, "0xC8FF55", x="w*0.08", y="h*0.36"),
             ]
         )
+
     if "check_pills" in effects:
         chain.extend(
             [
@@ -136,6 +165,7 @@ def _creator_overlays(
                 _draw("✓  DONE  /  APPROVED", 22, "white", y="h*0.80"),
             ]
         )
+
     if "led_sign" in effects:
         chain.append(
             _draw(
@@ -146,6 +176,7 @@ def _creator_overlays(
                 extra=":shadowcolor=0x00BFFF:shadowx=0:shadowy=0",
             )
         )
+
     if "reel_frame" in effects:
         chain.extend(
             [
@@ -153,12 +184,39 @@ def _creator_overlays(
                 "drawbox=x=26:y=26:w=iw-52:h=ih-52:color=white@0.35:t=1",
             ]
         )
+
     if "backdrop_word" in effects:
         chain.append(_draw(headline.upper(), 68, "0xC8FF55@0.30", y="h*0.40"))
-    if "spotlight" in effects and "vignette" not in effects:
-        chain.append("vignette=PI/7")
+
+    if "spotlight" in effects or "depth_reveal" in effects:
+        if "vignette" not in effects:
+            chain.append("vignette=PI/6")
+        # Soft centre emphasis
+        chain.append("eq=brightness=0.03:contrast=1.05")
+
     if "wave_trim" in effects:
         chain.append("drawbox=x=0:y=ih-8:w=iw*0.72:h=5:color=0x68DCE5@0.9:t=fill")
+
+    # New free-tier effects
+    if "organic_motion" in effects:
+        # Subtle noise-based organic feel (cheap approximation of turbulent displace)
+        chain.append("noise=alls=4:allf=t+u")
+
+    if "tactile" in effects:
+        chain.append("noise=alls=10:allf=t")
+        chain.append("eq=contrast=1.08:saturation=1.05")
+
+    if "soft_glow" in effects:
+        # Soft bloom approximation
+        chain.append("gblur=sigma=0.8")
+        chain.append("eq=brightness=0.02")
+
+    if "lens_blur" in effects:
+        chain.append("gblur=sigma=1.1")
+
+    if "impact_flash" in effects:
+        # Quick white flash near the start (feels like a hit on the first beat)
+        chain.append("fade=t=in:st=0:d=0.12:color=white")
 
 
 def render_video(
@@ -215,6 +273,8 @@ def render_video(
         base = "vkey"
 
     chain: list[str] = []
+
+    # Colour / texture base
     if "contrast" in effects:
         chain.append("eq=contrast=1.12:saturation=1.18")
     elif plan.get("profile") == "energetic":
@@ -229,9 +289,9 @@ def render_video(
         chain.append("colorbalance=rs=0.08:gs=0.02")
     if "cool_tone" in effects:
         chain.append("colorbalance=bs=0.08:gs=0.02")
-    if "soft_blur" in effects:
+    if "soft_blur" in effects and "lens_blur" not in effects:
         chain.append("gblur=sigma=1.5")
-    if "film_grain" in effects:
+    if "film_grain" in effects and "tactile" not in effects:
         chain.append("noise=alls=8:allf=t")
     if "mirror" in effects:
         chain.append("hflip")
@@ -242,10 +302,10 @@ def render_video(
     if "vignette" in effects:
         chain.append("vignette=PI/5")
 
-    # Exactly one zoom filter (if any)
-    zoom = _pick_zoom(effects)
-    if zoom:
-        chain.append(zoom)
+    # Camera / zoom motion (only one)
+    motion = _pick_motion(effects)
+    if motion:
+        chain.append(motion)
 
     if "letterbox" in effects:
         chain.extend(
@@ -255,7 +315,8 @@ def render_video(
             ]
         )
 
-    if plan.get("title"):
+    # Title (early, so overlays can sit on top)
+    if plan.get("title") and "huge_strike" not in effects and "kinetic_type" not in effects:
         title = _escape_drawtext(str(plan["title"])[:70])
         chain.append(
             f"drawtext=text='{title}':fontcolor=white:fontsize=52:borderw=3"
@@ -264,14 +325,14 @@ def render_video(
 
     _creator_overlays(chain, effects, duration, plan.get("title"))
 
-    if "fade_in" in effects:
+    if "fade_in" in effects and "impact_flash" not in effects:
         chain.append("fade=t=in:st=0:d=0.5")
     if "fade_out" in effects:
         chain.append(f"fade=t=out:st={max(0.0, duration - 0.8):.3f}:d=0.8")
 
     filters.append(f"[{base}]" + (",".join(chain) if chain else "null") + "[vout]")
 
-    # Audio path — always produce a clean audio stream
+    # Audio
     if audio:
         filters.append(
             f"[1:a]atrim=duration={duration:.3f},asetpts=PTS-STARTPTS,"
@@ -279,7 +340,6 @@ def render_video(
         )
         maps = ["-map", "[vout]", "-map", "[aout]"]
     else:
-        # Prefer original video audio; fall back to generated silence
         filters.append(
             f"[0:a]atrim=duration={duration:.3f},asetpts=PTS-STARTPTS,"
             f"afade=t=out:st={max(0.0, duration - 0.5):.3f}:d=0.5[aorig];"

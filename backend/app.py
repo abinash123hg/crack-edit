@@ -20,31 +20,27 @@ FRONTEND = ROOT / "frontend"
 WORK = ROOT / "tmp"
 WORK.mkdir(exist_ok=True)
 
-# Keep only the most recent jobs so the tmp folder does not grow forever.
 MAX_JOBS = 12
-JOB_MAX_AGE_SECONDS = 3600 * 6  # 6 hours
+JOB_MAX_AGE_SECONDS = 3600 * 6
 
 app = FastAPI(
     title="CRACK EDIT",
-    version="0.2.0",
+    version="0.3.0",
     description="Local prompt-assisted short video editor",
 )
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
 
 
 def _cleanup_old_jobs() -> None:
-    """Remove oldest / expired job folders. Best-effort, never raises."""
     try:
         folders = [p for p in WORK.iterdir() if p.is_dir()]
         now = time.time()
-        # Age-based cleanup first
         for folder in folders:
             try:
                 if now - folder.stat().st_mtime > JOB_MAX_AGE_SECONDS:
                     shutil.rmtree(folder, ignore_errors=True)
             except OSError:
                 pass
-        # Count-based cleanup
         folders = sorted(
             [p for p in WORK.iterdir() if p.is_dir()],
             key=lambda p: p.stat().st_mtime,
@@ -65,7 +61,7 @@ def home():
 def health():
     return {
         "status": "ok",
-        "version": "0.2.0",
+        "version": "0.3.0",
         "max_video_seconds": 30,
         "local_only": True,
     }
@@ -148,7 +144,7 @@ async def render(
                 if not isinstance(edit_plan, dict) or float(edit_plan.get("duration", 0)) > 30:
                     raise ValueError("Invalid duration")
             except (json.JSONDecodeError, ValueError, TypeError) as exc:
-                raise MediaError("Invalid edit plan. Analyse again before rendering.") from exc
+                raise MediaError("Invalid edit plan. Analyse again before rendering.") from exp
         else:
             if audio_path:
                 beats = detect_beats(
