@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>CRACK EDIT — Local AI Video Studio</title>
+  <title>CRACK EDIT — Local Video Studio</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -16,13 +16,13 @@
         <label class="drop" for="audio"><span class="drop-icon">♫</span><b>Music / audio track</b><small>Optional · beat analysis + soundtrack</small><span id="audioName" class="filename">Choose an audio file</span><input id="audio" type="file" accept="audio/*"></label>
       </div>
       <div class="section-head prompt-head"><div><span class="num">02</span><h2>Editing direction</h2></div><span class="hint">PLAIN LANGUAGE</span></div>
-      <textarea id="prompt" maxlength="500" placeholder="Example: Make a fast cinematic reel. Cut on the music beats, add punch-in zooms, crisp sharpening, high contrast, a title: 'NEVER GIVE UP', and a smooth fade out."></textarea>
-      <div class="chips"><button data-prompt="Fast energetic reel, cut on beats, punch zooms, crisp sharpening, high contrast, fade out.">Beat sync</button><button data-prompt="Cinematic edit, subtle zoom, rich contrast, saturation, vignette, sharpen, smooth fade out.">Cinematic</button><button data-prompt="Clean professional edit, subtle punch zooms, title: 'YOUR TITLE', smooth fade out.">Creator style</button><button data-prompt="Green screen chroma key, high contrast, punch zooms.">Green screen</button></div>
+      <textarea id="prompt" maxlength="500" placeholder="Example: fast reel, dot-reveal, locked-on, glass-widgets, rabbit-hole, check-pills, title: 'AIFLUX', fade out."></textarea>
+      <div class="chips"><button data-prompt="Fast reel, cut on beats, dot-reveal, locked-on, huge-strike, glass-widgets, punch zoom, sharpen, fade out.">Creator effects</button><button data-prompt="Cinematic edit, slow-push, spotlight, backdrop-word, rich contrast, vignette, sharpen, fade out.">Cinematic</button><button data-prompt="lineup, apple-toggles, messages, swipe, shortcut-rain, check-pills, led-sign, reel-frame, title: 'YOUR TITLE'.">Motion graphics</button><button data-prompt="Green screen chroma key, high contrast, punch zooms.">Green screen</button></div>
       <div class="actions"><button id="analyze" class="secondary">Analyse & build timeline</button><button id="render" class="primary">Render video <span>↗</span></button></div>
       <p id="status" class="status" aria-live="polite">Ready when you are. Your files stay on this machine.</p>
     </section>
     <section class="panel results"><div class="section-head"><div><span class="num">03</span><h2>Generated edit plan</h2></div><span id="beatCount" class="hint">NO ANALYSIS YET</span></div><pre id="plan">Your editable timeline will appear here after analysis.</pre><a id="download" class="download hidden" href="#">Download MP4 export ↗</a></section>
-    <footer>CRACK EDIT · FREE & LOCAL · BUILT WITH PYTHON + FFMPEG <span>v0.1.0</span></footer>
+    <footer>CRACK EDIT · FREE & LOCAL · BUILT WITH PYTHON + FFMPEG <span>v0.2.0</span></footer>
   </main>
   <script src="/static/app.js"></script>
 </body></html>
