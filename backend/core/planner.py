@@ -144,6 +144,15 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
             segments = [{"start": 0.0, "end": round(duration, 3), "duration": round(duration, 3)}]
 
     profile = "cinematic" if cinematic else ("energetic" if fast else "clean")
+    transition = "cut"
+    if "dissolve" in text or "cross dissolve" in text:
+        transition = "dissolve"
+    elif "wipe" in text:
+        transition = "wipe"
+    elif "slide transition" in text or "slide cut" in text:
+        transition = "slide"
+    elif "crossfade" in text or "fade transition" in text:
+        transition = "fade"
 
     return {
         "version": 5,
@@ -155,6 +164,7 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
         "effects": effects,
         "title": title_match.group(1) if title_match else None,
         "profile": profile,
+        "transition": transition,
         "notes": [
             "Beat markers are estimates from audio energy.",
             "Only one camera/zoom style is applied.",

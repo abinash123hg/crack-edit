@@ -4,7 +4,7 @@ cd /d "%~dp0"
 
 echo.
 echo  ========================================
-echo   CRACK EDIT  v0.4.0
+echo   CRACK EDIT  v0.6.0
 echo   100%% CPU-Only Local Video Editor
 echo  ========================================
 echo.
@@ -51,15 +51,19 @@ if errorlevel 1 (
   exit /b 1
 )
 
-REM ---- 4. FFmpeg check (PATH or imageio-ffmpeg fallback later) ----
+REM ---- 4. Require full FFmpeg build (ffmpeg + ffprobe) ----
 where ffmpeg >nul 2>nul
 if errorlevel 1 (
-  echo.
-  echo  FFmpeg not found on PATH.
-  echo  The app will try imageio-ffmpeg as fallback.
-  echo  For best results install FFmpeg:
-  echo  https://ffmpeg.org/download.html
-  echo.
+  echo FFmpeg is missing. Install a full FFmpeg build and add its bin folder to PATH.
+  echo https://ffmpeg.org/download.html
+  pause
+  exit /b 1
+)
+where ffprobe >nul 2>nul
+if errorlevel 1 (
+  echo ffprobe is missing. Install the full FFmpeg build and add its bin folder to PATH.
+  pause
+  exit /b 1
 )
 
 REM ---- 5. Start server + open browser ----
