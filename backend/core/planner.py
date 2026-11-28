@@ -45,7 +45,7 @@ CREATOR_EFFECTS = {
 
 
 def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, Any]:
-    duration = max(0.1, min(float(duration), 30.0))
+    duration = max(0.1, min(float(duration), 60.0))
     text = (prompt or "").lower()
 
     zoom_out = "zoom out" in text or "pull out" in text
