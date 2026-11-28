@@ -11,6 +11,94 @@ def _escape_drawtext(value: str) -> str:
             .replace("'", "\\'").replace("%", "\\%").replace(",", "\\,"))
 
 
+def _draw(text: str, size: int = 34, color: str = "white", x: str = "(w-text_w)/2",
+          y: str = "h*0.12", extra: str = "") -> str:
+    safe = _escape_drawtext(text[:70])
+    return f"drawtext=text='{safe}':fontcolor={color}:fontsize={size}:borderw=2:bordercolor=black@0.65:x={x}:y={y}{extra}"
+
+
+def _creator_overlays(chain: list[str], effects: set[str], duration: float, title: str | None) -> None:
+    headline = title or "MAKE IT COUNT"
+    mid = max(0.0, duration * 0.38)
+    end = max(0.5, duration - 1.8)
+
+    if "dot_reveal" in effects:
+        chain.append("drawgrid=w=42:h=42:t=1:c=white@0.16")
+    if "locked_on" in effects:
+        chain.extend([
+            "drawbox=x=w/2-2:y=h/2-48:w=4:h=96:color=0x75F3FF@0.9:t=fill",
+            "drawbox=x=w/2-48:y=h/2-2:w=96:h=4:color=0x75F3FF@0.9:t=fill",
+            _draw("TARGET LOCKED", 22, "0x75F3FF", y="h*0.68")
+        ])
+    if "huge_strike" in effects:
+        chain.append(_draw(headline.upper(), 78, "white", y="h*0.42", extra=":shadowcolor=black@0.8:shadowx=3:shadowy=3"))
+    if "lineup" in effects:
+        chain.extend([
+            _draw("01  /  CREATE", 27, "white", x="w*0.12", y="h*0.24"),
+            _draw("02  /  BUILD", 27, "white", x="w*0.12", y="h*0.34"),
+            _draw("03  /  REPEAT", 27, "0xC8FF55", x="w*0.12", y="h*0.44")
+        ])
+    if "glass_widgets" in effects:
+        chain.extend([
+            "drawbox=x=w*0.06:y=h*0.08:w=w*0.38:h=82:color=0xB8EFFF@0.18:t=fill",
+            "drawbox=x=w*0.06:y=h*0.08:w=w*0.38:h=82:color=white@0.48:t=2",
+            _draw("LIVE  /  CREATOR MODE", 20, "white", x="w*0.09", y="h*0.12")
+        ])
+    if "rabbit_hole" in effects:
+        chain.append("zoompan=z='min(zoom+0.0022,1.22)':d=1:s=1280x720:fps=30")
+    if "pause_point" in effects:
+        chain.extend([
+            "drawbox=x=w*0.34:y=h*0.43:w=w*0.32:h=76:color=black@0.58:t=fill",
+            _draw("PAUSE  /  NOTICE THIS", 24, "white", y="h*0.47")
+        ])
+    if "apple_toggles" in effects:
+        chain.extend([
+            "drawbox=x=w*0.72:y=h*0.12:w=100:h=42:color=white@0.92:t=fill",
+            "drawbox=x=w*0.72+58:y=h*0.12+5:w=32:h=32:color=0x35C96B:t=fill",
+            _draw("ON", 19, "0x35C96B", x="w*0.74", y="h*0.15")
+        ])
+    if "messages" in effects:
+        chain.extend([
+            "drawbox=x=w*0.07:y=h*0.66:w=w*0.56:h=54:color=0x28333D@0.92:t=fill",
+            _draw("New idea? Let's make it happen.", 21, "white", x="w*0.10", y="h*0.69"),
+            "drawbox=x=w*0.32:y=h*0.76:w=w*0.60:h=54:color=0x176B58@0.94:t=fill",
+            _draw("On it. Watch this.", 21, "white", x="w*0.36", y="h*0.79")
+        ])
+    if "swipe" in effects:
+        chain.extend([
+            "drawbox=x=w*0.16:y=h*0.51:w=w*0.68:h=5:color=0xC8FF55@0.9:t=fill",
+            _draw("SWIPE  >>>", 24, "0xC8FF55", y="h*0.54")
+        ])
+    if "shortcut_rain" in effects:
+        chain.extend([
+            _draw("CTRL + K     CMD + SHIFT + P", 24, "0xB8EFFF", x="w*0.08", y="h*0.18"),
+            _draw("ALT + TAB      CTRL + ENTER", 24, "white", x="w*0.12", y="h*0.27"),
+            _draw("SHORTCUTS  /  WORK SMARTER", 18, "0xC8FF55", x="w*0.08", y="h*0.36")
+        ])
+    if "check_pills" in effects:
+        chain.extend([
+            "drawbox=x=w*0.27:y=h*0.78:w=w*0.46:h=48:color=0x1C8B61@0.94:t=fill",
+            _draw("✓  DONE  /  APPROVED", 22, "white", y="h*0.80")
+        ])
+    if "led_sign" in effects:
+        chain.append(_draw(headline.upper(), 52, "0x67F5FF", y="h*0.16", extra=":shadowcolor=0x00BFFF:shadowx=0:shadowy=0"))
+    if "reel_frame" in effects:
+        chain.extend([
+            "drawbox=x=12:y=12:w=iw-24:h=ih-24:color=white@0.9:t=3",
+            "drawbox=x=26:y=26:w=iw-52:h=ih-52:color=white@0.35:t=1"
+        ])
+    if "backdrop_word" in effects:
+        chain.append(_draw(headline.upper(), 68, "0xC8FF55@0.30", y="h*0.40"))
+    if "spotlight" in effects and "vignette" not in effects:
+        chain.append("vignette=PI/7")
+    if "lean_in" in effects:
+        chain.append("zoompan=z='min(zoom+0.0012,1.10)':d=1:s=1280x720:fps=30")
+    if "slow_push" in effects:
+        chain.append("zoompan=z='min(zoom+0.0007,1.08)':d=1:s=1280x720:fps=30")
+    if "wave_trim" in effects:
+        chain.append("drawbox=x=0:y=h-8:w=w*0.72:h=5:color=0x68DCE5@0.9:t=fill")
+
+
 def render_video(video: Path, audio: Path | None, output: Path, plan: dict[str, Any]) -> None:
     require_binary("ffmpeg")
     duration = min(float(plan["duration"]), 30.0)
@@ -72,6 +160,7 @@ def render_video(video: Path, audio: Path | None, output: Path, plan: dict[str, 
     if plan.get("title"):
         title = _escape_drawtext(str(plan["title"])[:70])
         chain.append(f"drawtext=text='{title}':fontcolor=white:fontsize=52:borderw=3:bordercolor=black:x=(w-text_w)/2:y=h*0.12:enable='between(t,0,3)'")
+    _creator_overlays(chain, effects, duration, plan.get("title"))
     if "fade_in" in effects: chain.append("fade=t=in:st=0:d=0.5")
     if "fade_out" in effects: chain.append(f"fade=t=out:st={max(0.0,duration-0.8):.3f}:d=0.8")
     filters.append(f"[{base}]" + (",".join(chain) if chain else "null") + "[vout]")
