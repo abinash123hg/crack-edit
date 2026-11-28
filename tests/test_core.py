@@ -28,6 +28,20 @@ class PlannerTests(unittest.TestCase):
     def test_tiny_duration_still_has_segment(self):
         self.assertEqual(len(build_plan(0.1, "fast", [])["segments"]), 1)
 
+    def test_creator_effect_names_are_prompt_selectable(self):
+        prompt = "dot-reveal locked-on huge-strike lineup glass-widgets rabbit-hole pause-point apple-toggles messages swipe shortcut-rain check-pills led-sign reel-frame"
+        effects = build_plan(10, prompt, [])["effects"]
+        expected = ("dot_reveal", "locked_on", "huge_strike", "lineup", "glass_widgets",
+                    "rabbit_hole", "pause_point", "apple_toggles", "messages", "swipe",
+                    "shortcut_rain", "check_pills", "led_sign", "reel_frame")
+        for effect in expected:
+            self.assertIn(effect, effects)
+
+    def test_older_creator_effect_aliases_are_supported(self):
+        effects = build_plan(10, "backdrop-word spotlight lean-in match-cut slow-push wave-trim", [1, 2, 3])["effects"]
+        for effect in ("backdrop_word", "spotlight", "lean_in", "match_cut", "slow_push", "wave_trim"):
+            self.assertIn(effect, effects)
+
 
 if __name__ == "__main__":
     unittest.main()
