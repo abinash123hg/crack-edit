@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import time
 import uuid
 from pathlib import Path
 
@@ -19,8 +20,40 @@ FRONTEND = ROOT / "frontend"
 WORK = ROOT / "tmp"
 WORK.mkdir(exist_ok=True)
 
-app = FastAPI(title="CRACK EDIT", version="0.1.0", description="Local prompt-assisted short video editor")
+# Keep only the most recent jobs so the tmp folder does not grow forever.
+MAX_JOBS = 12
+JOB_MAX_AGE_SECONDS = 3600 * 6  # 6 hours
+
+app = FastAPI(
+    title="CRACK EDIT",
+    version="0.2.0",
+    description="Local prompt-assisted short video editor",
+)
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
+
+
+def _cleanup_old_jobs() -> None:
+    """Remove oldest / expired job folders. Best-effort, never raises."""
+    try:
+        folders = [p for p in WORK.iterdir() if p.is_dir()]
+        now = time.time()
+        # Age-based cleanup first
+        for folder in folders:
+            try:
+                if now - folder.stat().st_mtime > JOB_MAX_AGE_SECONDS:
+                    shutil.rmtree(folder, ignore_errors=True)
+            except OSError:
+                pass
+        # Count-based cleanup
+        folders = sorted(
+            [p for p in WORK.iterdir() if p.is_dir()],
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for folder in folders[MAX_JOBS:]:
+            shutil.rmtree(folder, ignore_errors=True)
+    except OSError:
+        pass
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -30,13 +63,17 @@ def home():
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "max_video_seconds": 30, "local_only": True}
+    return {
+        "status": "ok",
+        "version": "0.2.0",
+        "max_video_seconds": 30,
+        "local_only": True,
+    }
 
 
 async def save_upload(upload: UploadFile, folder: Path, kind: str) -> Path:
     name = Path(upload.filename or "").name
     ext = Path(name).suffix.lower()
-    # Validate suffix before writing; enforce byte cap while streaming.
     if ext not in (AUDIO_EXTS if kind == "audio" else {".mp4", ".mov", ".mkv", ".webm", ".m4v"}):
         raise MediaError(f"Unsupported {kind} file extension.")
     destination = folder / f"{kind}{ext}"
@@ -55,7 +92,12 @@ async def save_upload(upload: UploadFile, folder: Path, kind: str) -> Path:
 
 
 @app.post("/api/analyze")
-async def analyze(video: UploadFile = File(...), audio: UploadFile | None = File(None), prompt: str = Form("")):
+async def analyze(
+    video: UploadFile = File(...),
+    audio: UploadFile | None = File(None),
+    prompt: str = Form(""),
+):
+    _cleanup_old_jobs()
     job_id = uuid.uuid4().hex
     folder = WORK / job_id
     folder.mkdir(parents=True)
@@ -68,22 +110,31 @@ async def analyze(video: UploadFile = File(...), audio: UploadFile | None = File
             beats = detect_beats(audio_path, min(info["duration"], audio_info["duration"], 30.0))
             audio_source = "uploaded_track"
         else:
-            # If no separate music is supplied, analyse the source video's audio stream.
             has_audio = any(s.get("codec_type") == "audio" for s in info["streams"])
             beats = detect_beats(video_path, info["duration"]) if has_audio else []
             audio_source = "video_audio" if has_audio else "none"
         plan = build_plan(info["duration"], prompt, beats)
         (folder / "plan.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
-        return {"job_id": job_id, "duration": info["duration"], "audio_source": audio_source,
-                "beat_markers": beats, "plan": plan}
+        return {
+            "job_id": job_id,
+            "duration": info["duration"],
+            "audio_source": audio_source,
+            "beat_markers": beats,
+            "plan": plan,
+        }
     except (MediaError, OSError) as exc:
         shutil.rmtree(folder, ignore_errors=True)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/render")
-async def render(video: UploadFile = File(...), audio: UploadFile | None = File(None),
-                 prompt: str = Form(""), plan: str = Form("")):
+async def render(
+    video: UploadFile = File(...),
+    audio: UploadFile | None = File(None),
+    prompt: str = Form(""),
+    plan: str = Form(""),
+):
+    _cleanup_old_jobs()
     job_id = uuid.uuid4().hex
     folder = WORK / job_id
     folder.mkdir(parents=True)
@@ -100,15 +151,22 @@ async def render(video: UploadFile = File(...), audio: UploadFile | None = File(
                 raise MediaError("Invalid edit plan. Analyse again before rendering.") from exc
         else:
             if audio_path:
-                beats = detect_beats(audio_path, min(info["duration"], probe(audio_path)["duration"], 30.0))
+                beats = detect_beats(
+                    audio_path, min(info["duration"], probe(audio_path)["duration"], 30.0)
+                )
             else:
                 has_audio = any(s.get("codec_type") == "audio" for s in info["streams"])
                 beats = detect_beats(video_path, info["duration"]) if has_audio else []
             edit_plan = build_plan(info["duration"], prompt, beats)
         output = folder / "crack-edit-export.mp4"
         render_video(video_path, audio_path, output, edit_plan)
-        return {"job_id": job_id, "download_url": f"/api/download/{job_id}",
-                "filename": output.name, "size_bytes": output.stat().st_size, "plan": edit_plan}
+        return {
+            "job_id": job_id,
+            "download_url": f"/api/download/{job_id}",
+            "filename": output.name,
+            "size_bytes": output.stat().st_size,
+            "plan": edit_plan,
+        }
     except (MediaError, OSError) as exc:
         shutil.rmtree(folder, ignore_errors=True)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -121,4 +179,8 @@ def download(job_id: str):
     output = WORK / job_id / "crack-edit-export.mp4"
     if not output.is_file():
         raise HTTPException(status_code=404, detail="Export not found or temporary job expired.")
-    return FileResponse(output, media_type="video/mp4", filename="crack-edit-export.mp4")
+    return FileResponse(
+        output,
+        media_type="video/mp4",
+        filename="crack-edit-export.mp4",
+    )
