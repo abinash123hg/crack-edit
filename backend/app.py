@@ -11,37 +11,40 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from .core.audio import detect_beats
-from .core.hardware import detect_profile, get_ffmpeg_settings
 from .core.media import AUDIO_EXTS, MAX_UPLOAD_BYTES, MediaError, check_video, probe, validate_upload
 from .core.planner import build_plan
 from .core.render import render_video
+from .hardware_profile import detect_profile
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / "frontend"
 WORK = ROOT / "tmp"
 WORK.mkdir(exist_ok=True)
 
-MAX_JOBS = 8
-JOB_MAX_AGE_SECONDS = 30 * 60  # 30 minutes – friendly for low-storage student laptops
+MAX_JOBS = 10
+JOB_MAX_AGE_SECONDS = 30 * 60  # 30 minutes — auto storage cleaner
 
 app = FastAPI(
     title="CRACK EDIT",
     version="0.4.0",
-    description="Local prompt-assisted short video editor",
+    description="Local prompt-assisted short video editor — 100% CPU-only",
 )
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
 
 
 def _cleanup_old_jobs() -> None:
+    """Delete jobs older than 30 minutes so low-storage laptops stay clean."""
     try:
-        folders = [p for p in WORK.iterdir() if p.is_dir()]
         now = time.time()
-        for folder in folders:
+        for folder in list(WORK.iterdir()):
+            if not folder.is_dir():
+                continue
             try:
                 if now - folder.stat().st_mtime > JOB_MAX_AGE_SECONDS:
                     shutil.rmtree(folder, ignore_errors=True)
             except OSError:
                 pass
+        # Also keep only the newest MAX_JOBS
         folders = sorted(
             [p for p in WORK.iterdir() if p.is_dir()],
             key=lambda p: p.stat().st_mtime,
@@ -61,20 +64,22 @@ def home():
 @app.get("/api/health")
 def health():
     profile = detect_profile()
-    settings = get_ffmpeg_settings()
     return {
         "status": "ok",
         "version": "0.4.0",
         "max_video_seconds": 30,
         "local_only": True,
-        "hardware": {
-            "mode": profile["mode"],
-            "ram_gb": profile["ram_gb"],
-            "has_nvenc": profile["has_nvenc"],
-            "has_amf": profile["has_amf"],
-            "label": settings["label"],
-        },
+        "cpu_only": True,
+        "detected_mode": profile["mode"],
+        "ram_gb": profile["ram_gb"],
+        "cores": profile["cores"],
     }
+
+
+@app.get("/api/profile")
+def get_profile(mode: str = "auto"):
+    force = None if mode == "auto" else mode
+    return detect_profile(force)
 
 
 async def save_upload(upload: UploadFile, folder: Path, kind: str) -> Path:
@@ -130,7 +135,7 @@ async def analyze(
         }
     except (MediaError, OSError) as exc:
         shutil.rmtree(folder, ignore_errors=True)
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=str(exc)) from exp
 
 
 @app.post("/api/render")
@@ -139,7 +144,7 @@ async def render(
     audio: UploadFile | None = File(None),
     prompt: str = Form(""),
     plan: str = Form(""),
-    mode: str = Form("auto"),
+    performance_mode: str = Form("auto"),
 ):
     _cleanup_old_jobs()
     job_id = uuid.uuid4().hex
@@ -166,24 +171,21 @@ async def render(
                 beats = detect_beats(video_path, info["duration"]) if has_audio else []
             edit_plan = build_plan(info["duration"], prompt, beats)
 
-        # Resolve hardware mode
-        forced = None if mode in ("", "auto") else mode
-        hw = get_ffmpeg_settings(forced)
-        edit_plan["hardware"] = hw
-
+        force = None if performance_mode == "auto" else performance_mode
         output = folder / "crack-edit-export.mp4"
-        render_video(video_path, audio_path, output, edit_plan)
+        used_profile = render_video(video_path, audio_path, output, edit_plan, force)
+
         return {
             "job_id": job_id,
             "download_url": f"/api/download/{job_id}",
             "filename": output.name,
             "size_bytes": output.stat().st_size,
             "plan": edit_plan,
-            "hardware_mode": hw["mode"],
+            "performance": used_profile,
         }
     except (MediaError, OSError) as exc:
         shutil.rmtree(folder, ignore_errors=True)
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=str(exc)) from exp
 
 
 @app.get("/api/download/{job_id}")
