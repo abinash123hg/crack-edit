@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from .core.audio import analyze_beats
-from .core.media import AUDIO_EXTS, MAX_UPLOAD_BYTES, MediaError, check_video, probe, validate_upload
+from .core.media import AUDIO_EXTS, MAX_UPLOAD_BYTES, MediaError, check_video, join_video_clips, probe, validate_upload
 from .core.planner import build_plan
 from .core.render import render_video
 from .core.pro_pipeline import burn_subtitles, mix_audio_tracks, quality_check, transcribe_to_srt
@@ -21,15 +21,10 @@ ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / "frontend"
 WORK = ROOT / "tmp"
 WORK.mkdir(exist_ok=True)
-
 MAX_JOBS = 10
-JOB_MAX_AGE_SECONDS = 30 * 60  # 30 minutes
+JOB_MAX_AGE_SECONDS = 30 * 60
 
-app = FastAPI(
-    title="CRACK EDIT",
-    version="0.6.0",
-    description="Local prompt-assisted short video editor — 100% CPU-only",
-)
+app = FastAPI(title="CRACK EDIT", version="0.7.0", description="Local CPU-only multi-clip short video editor.")
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
 
 
@@ -37,18 +32,13 @@ def _cleanup_old_jobs() -> None:
     try:
         now = time.time()
         for folder in list(WORK.iterdir()):
-            if not folder.is_dir():
-                continue
-            try:
-                if now - folder.stat().st_mtime > JOB_MAX_AGE_SECONDS:
-                    shutil.rmtree(folder, ignore_errors=True)
-            except OSError:
-                pass
-        folders = sorted(
-            [p for p in WORK.iterdir() if p.is_dir()],
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )
+            if folder.is_dir():
+                try:
+                    if now - folder.stat().st_mtime > JOB_MAX_AGE_SECONDS:
+                        shutil.rmtree(folder, ignore_errors=True)
+                except OSError:
+                    pass
+        folders = sorted([p for p in WORK.iterdir() if p.is_dir()], key=lambda p: p.stat().st_mtime, reverse=True)
         for folder in folders[MAX_JOBS:]:
             shutil.rmtree(folder, ignore_errors=True)
     except OSError:
@@ -64,27 +54,22 @@ def home():
 def health():
     profile = detect_profile()
     return {
-        "status": "ok",
-        "version": "0.6.0",
-        "max_video_seconds": 60,
-        "local_only": True,
-        "cpu_only": True,
-        "detected_mode": profile["mode"],
-        "ram_gb": profile["ram_gb"],
-        "cores": profile["cores"],
+        "status": "ok", "version": "0.7.0", "max_video_seconds": 60,
+        "local_only": True, "cpu_only": True, "detected_mode": profile["mode"],
+        "ram_gb": profile["ram_gb"], "cores": profile["cores"],
     }
 
 
 @app.get("/api/profile")
 def get_profile(mode: str = "auto"):
-    force = None if mode == "auto" else mode
-    return detect_profile(force)
+    return detect_profile(None if mode == "auto" else mode)
 
 
 async def save_upload(upload: UploadFile, folder: Path, kind: str) -> Path:
     name = Path(upload.filename or "").name
     ext = Path(name).suffix.lower()
-    if ext not in (AUDIO_EXTS if kind in ("audio", "voiceover") else {".mp4", ".mov", ".mkv", ".webm", ".m4v"}):
+    allowed = AUDIO_EXTS if kind in ("audio", "voiceover") else {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
+    if ext not in allowed:
         raise MediaError(f"Unsupported {kind} file extension.")
     destination = folder / f"{kind}{ext}"
     total = 0
@@ -97,43 +82,91 @@ async def save_upload(upload: UploadFile, folder: Path, kind: str) -> Path:
                 target.write(chunk)
     finally:
         await upload.close()
-    validate_upload(name, total, "audio" if kind == "voiceover" else kind)
+    validate_upload(name, total, "audio" if kind in ("audio", "voiceover") else "video")
     return destination
+
+
+async def prepare_inputs(
+    video: UploadFile | None, clips: list[UploadFile] | None, folder: Path
+) -> tuple[Path, list[Path], float]:
+    selected = [item for item in (clips or []) if item and item.filename]
+    if selected:
+        if video and video.filename:
+            raise MediaError("Choose either one source video or multiple raw clips, not both.")
+        if not 3 <= len(selected) <= 6:
+            raise MediaError("Select 3 to 6 raw clips for Quick Edit.")
+        paths = []
+        total = 0.0
+        for index, upload in enumerate(selected, start=1):
+            path = await save_upload(upload, folder, f"clip_{index}")
+            info = check_video(path)
+            if info["duration"] > 6.15:
+                raise MediaError(f"Clip {index} is {info['duration']:.1f}s. Each raw clip must be 6 seconds or shorter.")
+            total += info["duration"]
+            paths.append(path)
+        if total > 36:
+            raise MediaError("All clips together must be 36 seconds or shorter.")
+        return paths[0], paths, total
+    if video and video.filename:
+        path = await save_upload(video, folder, "video")
+        info = check_video(path)
+        return path, [], float(info["duration"])
+    raise MediaError("Choose 3 to 6 short clips first.")
+
+
+async def build_source(
+    video: UploadFile | None,
+    clips: list[UploadFile] | None,
+    audio: UploadFile | None,
+    folder: Path,
+) -> tuple[Path, Path | None, Path | None, dict, dict]:
+    first_path, clip_paths, raw_duration = await prepare_inputs(video, clips, folder)
+    audio_path = await save_upload(audio, folder, "audio") if audio and audio.filename else None
+    beat_report = {"beats": [], "bpm": None, "confidence": 0.0}
+    if audio_path:
+        beat_report = analyze_beats(audio_path, min(raw_duration, 60.0))
+    if clip_paths:
+        if not audio_path:
+            raise MediaError("Add one phonk/music track to use the 3–6 clip Quick Edit workflow.")
+        interval = (60.0 / beat_report["bpm"]) if beat_report.get("bpm") else None
+        joined = folder / "joined-source.mp4"
+        join_report = join_video_clips(clip_paths, joined, interval)
+        info = check_video(joined)
+        return joined, audio_path, None, beat_report, {"clip_count": len(clip_paths), **join_report}
+    info = check_video(first_path)
+    return first_path, audio_path, None, beat_report, {"clip_count": 1, "duration": info["duration"], "beat_synced": False}
 
 
 @app.post("/api/analyze")
 async def analyze(
-    video: UploadFile = File(...),
+    video: UploadFile | None = File(None),
+    clips: list[UploadFile] | None = File(None),
     audio: UploadFile | None = File(None),
     prompt: str = Form(""),
 ):
     _cleanup_old_jobs()
-    job_id = uuid.uuid4().hex
-    folder = WORK / job_id
+    folder = WORK / uuid.uuid4().hex
     folder.mkdir(parents=True)
     try:
-        video_path = await save_upload(video, folder, "video")
-        info = check_video(video_path)
-        audio_path = await save_upload(audio, folder, "audio") if audio and audio.filename else None
+        source, audio_path, _, beat_report, source_report = await build_source(video, clips, audio, folder)
+        info = check_video(source)
         if audio_path:
-            audio_info = probe(audio_path)
-            beat_report = analyze_beats(audio_path, min(info["duration"], audio_info["duration"], 60.0))
-            audio_source = "uploaded_track"
+            beat_report = analyze_beats(audio_path, min(info["duration"], 60.0))
         else:
             has_audio = any(s.get("codec_type") == "audio" for s in info["streams"])
-            beat_report = analyze_beats(video_path, info["duration"]) if has_audio else {"beats": [], "bpm": None, "confidence": 0.0}
-            audio_source = "video_audio" if has_audio else "none"
-        beats = beat_report["beats"]
-        plan = build_plan(info["duration"], prompt, beats)
+            if has_audio:
+                beat_report = analyze_beats(source, info["duration"])
+        style_prompt = prompt or ("phonk beat sync, fast, camera punch, impact flash, sharpen, fade out" if source_report["clip_count"] > 1 else "")
+        plan = build_plan(info["duration"], style_prompt, beat_report["beats"])
+        plan["clip_count"] = source_report["clip_count"]
+        plan["bpm"] = beat_report.get("bpm")
+        plan["beat_synced_clip_boundaries"] = source_report.get("beat_synced", False)
         (folder / "plan.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
         return {
-            "job_id": job_id,
-            "duration": info["duration"],
-            "audio_source": audio_source,
-            "beat_markers": beats,
-            "bpm_estimate": beat_report["bpm"],
-            "beat_confidence": beat_report["confidence"],
-            "plan": plan,
+            "job_id": folder.name, "duration": info["duration"], "source": source_report,
+            "audio_source": "uploaded_music" if audio_path else "video_audio",
+            "beat_markers": beat_report["beats"], "bpm_estimate": beat_report["bpm"],
+            "beat_confidence": beat_report["confidence"], "plan": plan,
         }
     except (MediaError, OSError) as exc:
         shutil.rmtree(folder, ignore_errors=True)
@@ -142,7 +175,8 @@ async def analyze(
 
 @app.post("/api/render")
 async def render(
-    video: UploadFile = File(...),
+    video: UploadFile | None = File(None),
+    clips: list[UploadFile] | None = File(None),
     audio: UploadFile | None = File(None),
     prompt: str = Form(""),
     plan: str = Form(""),
@@ -152,60 +186,44 @@ async def render(
     caption_language: str = Form("auto"),
 ):
     _cleanup_old_jobs()
-    job_id = uuid.uuid4().hex
-    folder = WORK / job_id
+    folder = WORK / uuid.uuid4().hex
     folder.mkdir(parents=True)
     try:
-        video_path = await save_upload(video, folder, "video")
-        info = check_video(video_path)
-        audio_path = await save_upload(audio, folder, "audio") if audio and audio.filename else None
+        source, audio_path, _, beat_report, source_report = await build_source(video, clips, audio, folder)
+        info = check_video(source)
         voiceover_path = await save_upload(voiceover, folder, "voiceover") if voiceover and voiceover.filename else None
         if plan:
             try:
                 edit_plan = json.loads(plan)
                 if not isinstance(edit_plan, dict) or float(edit_plan.get("duration", 0)) > 60:
                     raise ValueError("Invalid duration")
-            except (json.JSONDecodeError, ValueError, TypeError) as exp:
-                raise MediaError("Invalid edit plan. Analyse again before rendering.") from exp
+            except (json.JSONDecodeError, ValueError, TypeError) as exc:
+                raise MediaError("Invalid edit plan. Analyse again before rendering.") from exc
         else:
-            if audio_path:
-                beats = detect_beats(
-                    audio_path, min(info["duration"], probe(audio_path)["duration"], 60.0)
-                )
-            else:
-                has_audio = any(s.get("codec_type") == "audio" for s in info["streams"])
-                beats = detect_beats(video_path, info["duration"]) if has_audio else []
-            edit_plan = build_plan(info["duration"], prompt, beats)
-
+            style_prompt = prompt or ("phonk beat sync, fast, camera punch, impact flash, sharpen, fade out" if source_report["clip_count"] > 1 else "")
+            edit_plan = build_plan(info["duration"], style_prompt, beat_report["beats"])
         force = None if performance_mode in ("", "auto") else performance_mode
         output = folder / "crack-edit-export.mp4"
-        used_profile = render_video(video_path, None, output, edit_plan, force)
-        audio_report = mix_audio_tracks(output, video_path, voiceover_path, audio_path)
+        used_profile = render_video(source, None, output, edit_plan, force)
+        audio_report = mix_audio_tracks(output, source, voiceover_path, audio_path)
         caption_report = None
         if captions:
-            speech_source = voiceover_path or video_path
+            speech_source = voiceover_path or source
             srt_path = folder / "captions.srt"
-            caption_report = transcribe_to_srt(speech_source, srt_path, caption_language)
+            caption_report = transcribe_to_srt(speech_source, srt_path, caption_language, model_name="tiny")
             burn_subtitles(output, srt_path)
         expected_duration = float(edit_plan["duration"])
         if edit_plan.get("transition", "cut") in ("fade", "dissolve", "wipe", "slide"):
             segments = edit_plan.get("segments", [])
             if len(segments) > 1:
                 shortest = min(float(s["end"]) - float(s["start"]) for s in segments)
-                overlap = min(0.25, max(0.06, shortest * 0.35))
-                expected_duration -= overlap * (len(segments) - 1)
+                expected_duration -= min(0.25, max(0.06, shortest * 0.35)) * (len(segments) - 1)
         qc_report = quality_check(output, expected_duration)
-
         return {
-            "job_id": job_id,
-            "download_url": f"/api/download/{job_id}",
-            "filename": output.name,
-            "size_bytes": output.stat().st_size,
-            "plan": edit_plan,
-            "performance": used_profile,
-            "audio_mix": audio_report,
-            "captions": caption_report,
-            "quality_check": qc_report,
+            "job_id": folder.name, "download_url": f"/api/download/{folder.name}",
+            "filename": output.name, "size_bytes": output.stat().st_size,
+            "plan": edit_plan, "source": source_report, "performance": used_profile,
+            "audio_mix": audio_report, "captions": caption_report, "quality_check": qc_report,
         }
     except (MediaError, OSError) as exc:
         shutil.rmtree(folder, ignore_errors=True)
@@ -219,8 +237,4 @@ def download(job_id: str):
     output = WORK / job_id / "crack-edit-export.mp4"
     if not output.is_file():
         raise HTTPException(status_code=404, detail="Export not found or temporary job expired.")
-    return FileResponse(
-        output,
-        media_type="video/mp4",
-        filename="crack-edit-export.mp4",
-    )
+    return FileResponse(output, media_type="video/mp4", filename="crack-edit-export.mp4")
