@@ -28,7 +28,11 @@ if errorlevel 1 (
 )
 
 echo.
-echo  CRACK EDIT v0.3.0
+echo  ========================================
+echo   CRACK EDIT  v0.3.0
+echo   Local prompt-assisted video editor
+echo  ========================================
+echo.
 echo  Opening http://127.0.0.1:8765
 echo  Press Ctrl+C to stop the server.
 echo.
