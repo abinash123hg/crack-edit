@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from .core.audio import detect_beats
+from .core.hardware import detect_profile, get_ffmpeg_settings
 from .core.media import AUDIO_EXTS, MAX_UPLOAD_BYTES, MediaError, check_video, probe, validate_upload
 from .core.planner import build_plan
 from .core.render import render_video
@@ -20,12 +21,12 @@ FRONTEND = ROOT / "frontend"
 WORK = ROOT / "tmp"
 WORK.mkdir(exist_ok=True)
 
-MAX_JOBS = 12
-JOB_MAX_AGE_SECONDS = 3600 * 6
+MAX_JOBS = 8
+JOB_MAX_AGE_SECONDS = 30 * 60  # 30 minutes – friendly for low-storage student laptops
 
 app = FastAPI(
     title="CRACK EDIT",
-    version="0.3.0",
+    version="0.4.0",
     description="Local prompt-assisted short video editor",
 )
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
@@ -59,11 +60,20 @@ def home():
 
 @app.get("/api/health")
 def health():
+    profile = detect_profile()
+    settings = get_ffmpeg_settings()
     return {
         "status": "ok",
-        "version": "0.3.0",
+        "version": "0.4.0",
         "max_video_seconds": 30,
         "local_only": True,
+        "hardware": {
+            "mode": profile["mode"],
+            "ram_gb": profile["ram_gb"],
+            "has_nvenc": profile["has_nvenc"],
+            "has_amf": profile["has_amf"],
+            "label": settings["label"],
+        },
     }
 
 
@@ -129,6 +139,7 @@ async def render(
     audio: UploadFile | None = File(None),
     prompt: str = Form(""),
     plan: str = Form(""),
+    mode: str = Form("auto"),
 ):
     _cleanup_old_jobs()
     job_id = uuid.uuid4().hex
@@ -154,6 +165,12 @@ async def render(
                 has_audio = any(s.get("codec_type") == "audio" for s in info["streams"])
                 beats = detect_beats(video_path, info["duration"]) if has_audio else []
             edit_plan = build_plan(info["duration"], prompt, beats)
+
+        # Resolve hardware mode
+        forced = None if mode in ("", "auto") else mode
+        hw = get_ffmpeg_settings(forced)
+        edit_plan["hardware"] = hw
+
         output = folder / "crack-edit-export.mp4"
         render_video(video_path, audio_path, output, edit_plan)
         return {
@@ -162,6 +179,7 @@ async def render(
             "filename": output.name,
             "size_bytes": output.stat().st_size,
             "plan": edit_plan,
+            "hardware_mode": hw["mode"],
         }
     except (MediaError, OSError) as exc:
         shutil.rmtree(folder, ignore_errors=True)
