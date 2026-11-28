@@ -7,8 +7,8 @@ from typing import Any
 def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, Any]:
     duration = max(0.1, min(float(duration), 30.0))
     text = (prompt or "").lower()
-    zoom_in = "zoom" in text or "punch" in text
     zoom_out = "zoom out" in text or "pull out" in text
+    zoom_in = ("zoom" in text or "punch" in text) and not zoom_out
     fast = any(word in text for word in ("fast", "beat", "energetic", "dynamic", "reel"))
     cinematic = "cinematic" in text
     title_match = re.search(r'(?:title|text|caption)\s*[:=]\s*["\']([^"\']{1,70})["\']', prompt or "", re.I)
