@@ -83,7 +83,7 @@ def get_profile(mode: str = "auto"):
 async def save_upload(upload: UploadFile, folder: Path, kind: str) -> Path:
     name = Path(upload.filename or "").name
     ext = Path(name).suffix.lower()
-    if ext not in (AUDIO_EXTS if kind == "audio" else else {".mp4", ".mov", ".mkv", ".webm", ".m4v"}):
+    if ext not in (AUDIO_EXTS if kind == "audio" else {".mp4", ".mov", ".mkv", ".webm", ".m4v"}):
         raise MediaError(f"Unsupported {kind} file extension.")
     destination = folder / f"{kind}{ext}"
     total = 0
