@@ -8,7 +8,7 @@ This is an original implementation; it does not copy Claude Video Effects or its
 - Local browser UI; no paid API, cloud upload, account, or AI API key.
 - Video + optional separate music/audio upload; hard 30-second source limit.
 - Lightweight audio beat-candidate detection (PCM energy/positive energy flux; no neural model).
-- Prompt-driven beat cuts, punch zoom in/out, contrast/saturation, sharpen, vignette, fade, title overlay, monochrome, and green/blue-screen chroma key.
+- Prompt-driven beat cuts, punch zoom in/out, contrast/saturation, sharpen, vignette, fade in/out, title overlay, monochrome, sepia, blur, film grain, warm/cool tone, mirror/flip, letterbox bars, and green/blue-screen chroma key.
 - Editable JSON plan and MP4 export using FFmpeg.
 - Upload size/type checks, FFprobe validation, per-job temporary folders.
 
@@ -16,12 +16,13 @@ This is an original implementation; it does not copy Claude Video Effects or its
 - Beat markers are estimates, not guaranteed musical downbeats; inspect the timeline before export.
 - Green/blue-screen chroma key composites the keyed subject over black. Automatic person cutout from arbitrary backgrounds is not included.
 - Advanced rotoscoping, arbitrary masks, object tracking, speed ramps, multi-layer timeline editing, and keyframe animation are future work.
+- Prompt interpretation is rule-based in this lightweight offline version, not a generative AI model.
 - Rendering uses CPU-friendly FFmpeg settings; 720p input is recommended on low-memory computers.
 
 ## Requirements
 - Windows 10/11, macOS, or Linux; Python 3.11+
 - FFmpeg and FFprobe installed and available on PATH
-- CPU-only works. 4 GB RAM minimum for basic short clips; 8 GB recommended.
+- CPU-only works. 4–6 GB RAM can run short 720p edits, though rendering may be slow; 8 GB recommended.
 
 ## Windows quick start
 ```powershell

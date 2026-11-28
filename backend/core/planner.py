@@ -12,44 +12,37 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
     fast = any(word in text for word in ("fast", "beat", "energetic", "dynamic", "reel"))
     cinematic = "cinematic" in text
     title_match = re.search(r'(?:title|text|caption)\s*[:=]\s*["\']([^"\']{1,70})["\']', prompt or "", re.I)
-
     cuts = [t for t in beats if 0.65 <= t < duration - 0.45] if fast else []
     cuts = cuts[:18]
     points = [0.0] + cuts + [round(duration, 3)]
-    segments = []
-    for start, end in zip(points, points[1:]):
-        if end - start >= 0.18:
-            segments.append({"start": round(start, 3), "end": round(end, 3), "duration": round(end-start, 3)})
+    segments = [{"start": round(s, 3), "end": round(e, 3), "duration": round(e-s, 3)}
+                for s, e in zip(points, points[1:]) if e-s >= 0.18]
     if not segments:
         segments = [{"start": 0.0, "end": round(duration, 3), "duration": round(duration, 3)}]
 
-    effects = []
-    if zoom_in:
-        effects.append("subtle_punch_zoom")
-    if zoom_out:
-        effects.append("zoom_out")
-    if cinematic:
-        effects.extend(["contrast", "saturation", "vignette"])
-    if "sharpen" in text or "crisp" in text:
-        effects.append("sharpen")
-    if "fade" in text:
-        effects.append("fade_out")
-    if "black and white" in text or "monochrome" in text:
-        effects.append("monochrome")
-    if "green screen" in text or "chroma" in text:
-        effects.append("green_screen_key")
-    if "blue screen" in text:
-        effects.append("blue_screen_key")
+    effects: list[str] = []
+    if zoom_in: effects.append("subtle_punch_zoom")
+    if zoom_out: effects.append("zoom_out")
+    if cinematic: effects.extend(["contrast", "vignette"])
+    if "sharpen" in text or "crisp" in text: effects.append("sharpen")
+    if "fade in" in text: effects.append("fade_in")
+    if "fade" in text: effects.append("fade_out")
+    if "black and white" in text or "monochrome" in text: effects.append("monochrome")
+    if "sepia" in text or "vintage" in text: effects.append("sepia")
+    if "blur" in text: effects.append("soft_blur")
+    if "film grain" in text or "grain" in text: effects.append("film_grain")
+    if "warm" in text: effects.append("warm_tone")
+    if "cool" in text: effects.append("cool_tone")
+    if "mirror" in text or "flip horizontal" in text: effects.append("mirror")
+    if "flip vertical" in text: effects.append("flip_vertical")
+    if "letterbox" in text or "widescreen bars" in text: effects.append("letterbox")
+    if "green screen" in text or "chroma" in text: effects.append("green_screen_key")
+    if "blue screen" in text: effects.append("blue_screen_key")
 
     return {
-        "version": 1,
-        "duration": round(duration, 3),
-        "prompt": (prompt or "")[:500],
-        "beat_count": len(beats),
-        "beat_cuts": cuts,
-        "segments": segments,
-        "effects": effects,
-        "title": title_match.group(1) if title_match else None,
+        "version": 1, "duration": round(duration, 3), "prompt": (prompt or "")[:500],
+        "beat_count": len(beats), "beat_cuts": cuts, "segments": segments,
+        "effects": effects, "title": title_match.group(1) if title_match else None,
         "profile": "cinematic" if cinematic else ("energetic" if fast else "clean"),
         "notes": [
             "Beat markers are estimates from audio energy, not guaranteed musical downbeats.",
