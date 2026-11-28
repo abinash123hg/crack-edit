@@ -13,7 +13,7 @@
         <span class="mark">CE</span>
         <div>
           <b>CRACK EDIT</b>
-          <small>LOCAL · 100% CPU · v0.5.0</small>
+          <small>LOCAL · CPU RENDER · v0.6.0</small>
         </div>
       </div>
       <span class="pill"><i></i> LOCAL ONLY</span>
@@ -28,7 +28,7 @@
     <section class="panel">
       <div class="section-head">
         <div><span class="num">01</span><h2>Media</h2></div>
-        <span class="hint">MP4 · MOV · MKV · WEBM / MP3 · WAV · M4A</span>
+        <span class="hint">VIDEO · VOICEOVER · MUSIC</span>
       </div>
       <div class="upload-grid">
         <label class="drop" for="video">
@@ -44,6 +44,13 @@
           <small>Optional · beat analysis</small>
           <span id="audioName" class="filename">Choose an audio file</span>
           <input id="audio" type="file" accept="audio/*">
+        </label>
+        <label class="drop compact-drop" for="voiceover">
+          <span class="drop-icon">🎙</span>
+          <b>Voiceover</b>
+          <small>Optional · Hindi / English</small>
+          <span id="voiceoverName" class="filename">Choose voiceover</span>
+          <input id="voiceover" type="file" accept="audio/*">
         </label>
       </div>
 
@@ -71,6 +78,10 @@
         <option value="high">High-Power Laptop (Max Quality)</option>
       </select>
 
+      <div class="caption-options">
+        <label><input id="captions" type="checkbox"> Generate and burn Hindi / English captions</label>
+        <select id="captionLanguage" aria-label="Caption language"><option value="auto">Auto detect</option><option value="hi">Hindi</option><option value="en">English</option></select>
+      </div>
       <div class="actions">
         <button id="analyze" class="secondary">Analyse & build timeline</button>
         <button id="render" class="primary">Render video <span>↗</span></button>
@@ -89,7 +100,7 @@
 
     <footer>
       CRACK EDIT · PRIVATE · 100% CPU · PYTHON + FFMPEG
-      <span>v0.5.0</span>
+      <span>v0.6.0</span>
     </footer>
   </main>
   <script src="/static/app.js"></script>

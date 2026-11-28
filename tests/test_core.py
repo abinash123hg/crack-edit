@@ -5,12 +5,19 @@ from backend.core.planner import build_plan
 
 class PlannerTests(unittest.TestCase):
     def test_duration_is_capped(self):
-        self.assertLessEqual(build_plan(29.5, "cinematic", [])["duration"], 30)
+        self.assertLessEqual(build_plan(59.5, "cinematic", [])["duration"], 60)
+
+    def test_60_second_duration_is_supported(self):
+        self.assertEqual(build_plan(59.5, "cinematic", [])["duration"], 59.5)
 
     def test_beat_prompt_creates_cuts(self):
         plan = build_plan(10, "fast beat sync reel", [1, 2, 3, 4])
         self.assertEqual(plan["beat_cuts"], [1, 2, 3, 4])
         self.assertGreater(len(plan["segments"]), 1)
+
+    def test_prompt_selects_professional_transition(self):
+        self.assertEqual(build_plan(10, "beat sync cross dissolve", [1, 2, 3])["transition"], "dissolve")
+        self.assertEqual(build_plan(10, "beat sync wipe", [1, 2, 3])["transition"], "wipe")
 
     def test_effects_are_selected(self):
         plan = build_plan(8, "cinematic punch zoom sharpen fade out", [])

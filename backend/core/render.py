@@ -190,13 +190,34 @@ def render_video(
         filters.append(
             f"[src{i}]trim=start={start:.3f}:end={end:.3f},setpts=PTS-STARTPTS,"
             f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
-            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,fps={fps},setsar=1[v{i}]"
+            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,fps={fps},setsar=1,settb=AVTB[v{i}]"
         )
         parts.append(f"[v{i}]")
-    filters.append(
-        f"{''.join(parts)}concat=n={len(parts)}:v=1:a=0[vbase]"
-        if len(parts) > 1 else "[v0]null[vbase]"
-    )
+    if len(parts) > 1 and plan.get("transition", "cut") in ("fade", "dissolve", "wipe", "slide"):
+        transition_name = {
+            "fade": "fade",
+            "dissolve": "dissolve",
+            "wipe": "wipeleft",
+            "slide": "slideleft",
+        }[plan["transition"]]
+        transition_duration = min(0.25, max(0.06, min(e - s for s, e in valid) * 0.35))
+        current = "v0"
+        accumulated = valid[0][1] - valid[0][0]
+        for index in range(1, len(valid)):
+            next_label = f"xf{index}"
+            offset = max(0.0, accumulated - transition_duration)
+            filters.append(
+                f"[{current}][v{index}]xfade=transition={transition_name}:"
+                f"duration={transition_duration:.3f}:offset={offset:.3f}[{next_label}]"
+            )
+            accumulated += (valid[index][1] - valid[index][0]) - transition_duration
+            current = next_label
+        filters.append(f"[{current}]null[vbase]")
+    else:
+        filters.append(
+            f"{''.join(parts)}concat=n={len(parts)}:v=1:a=0[vbase]"
+            if len(parts) > 1 else "[v0]null[vbase]"
+        )
 
     effects = set(plan.get("effects", []))
     base = "vbase"

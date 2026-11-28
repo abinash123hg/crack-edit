@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-MAX_SECONDS = 30.0
+MAX_SECONDS = 60.0
 MAX_UPLOAD_BYTES = 250 * 1024 * 1024
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
@@ -62,7 +62,7 @@ def validate_upload(filename: str, size: int, kind: str) -> None:
 def check_video(path: Path) -> dict[str, Any]:
     info = probe(path)
     if info["duration"] > MAX_SECONDS + 0.15:
-        raise MediaError("Video must be 30 seconds or shorter. Trim it and upload again.")
+        raise MediaError("Video must be 60 seconds or shorter. Trim it and upload again.")
     streams = info["streams"]
     if not any(s.get("codec_type") == "video" for s in streams):
         raise MediaError("The uploaded file does not contain a video stream.")

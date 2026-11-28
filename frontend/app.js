@@ -7,6 +7,9 @@ $("video").addEventListener("change", (e) => {
 $("audio").addEventListener("change", (e) => {
   $("audioName").textContent = e.target.files[0]?.name || "Choose an audio file";
 });
+$("voiceover").addEventListener("change", (e) => {
+  $("voiceoverName").textContent = e.target.files[0]?.name || "Choose voiceover";
+});
 
 document.querySelectorAll("[data-prompt]").forEach((button) =>
   button.addEventListener("click", () => {
@@ -25,6 +28,9 @@ function formData() {
   const data = new FormData();
   data.append("video", video);
   if ($("audio").files[0]) data.append("audio", $("audio").files[0]);
+  if ($("voiceover").files[0]) data.append("voiceover", $("voiceover").files[0]);
+  data.append("captions", $("captions").checked ? "true" : "false");
+  data.append("caption_language", $("captionLanguage").value);
   data.append("prompt", $("prompt").value);
   data.append("performance_mode", $("perfMode").value || "auto");
   return data;
@@ -56,7 +62,7 @@ $("analyze").addEventListener("click", async () => {
     latestPlan = result.plan;
     $("plan").textContent = JSON.stringify(result.plan, null, 2);
     $("beatCount").textContent =
-      result.beat_markers.length + " BEAT CANDIDATES";
+      result.beat_markers.length + " BEAT CANDIDATES" + (result.bpm_estimate ? " · ~" + result.bpm_estimate + " BPM" : "");
     setStatus("Timeline generated. Review the plan, then render when ready.", "ok");
   } catch (error) {
     setStatus(error.message, "error");
@@ -78,11 +84,13 @@ $("render").addEventListener("click", async () => {
     $("download").classList.remove("hidden");
     $("plan").textContent = JSON.stringify(result.plan, null, 2);
     const mode = result.performance ? result.performance.label : "CPU";
+    const qc = result.quality_check?.status || "QC unavailable";
+    const audioNote = result.audio_mix?.ducking ? " · voice/music ducking" : "";
+    const captionNote = result.captions ? " · captions burned" : "";
     setStatus(
       "Export ready · " +
         (result.size_bytes / 1024 / 1024).toFixed(1) +
-        " MB · " +
-        mode,
+        " MB · " + mode + " · QC " + qc + audioNote + captionNote,
       "ok"
     );
   } catch (error) {
