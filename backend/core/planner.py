@@ -4,12 +4,36 @@ import re
 from typing import Any
 
 
+CREATOR_EFFECTS = {
+    "dot_reveal": (("dot-reveal", "dot reveal", "dotted reveal"),),
+    "locked_on": (("locked-on", "locked on", "lock-on", "lock on"),),
+    "huge_strike": (("huge-strike", "huge strike", "impact title"),),
+    "lineup": (("lineup", "line-up", "stacked lineup"),),
+    "glass_widgets": (("glass-widgets", "glass widgets", "glass ui", "glass cards"),),
+    "rabbit_hole": (("rabbit-hole", "rabbit hole", "tunnel zoom"),),
+    "pause_point": (("pause-point", "pause point", "pause marker"),),
+    "apple_toggles": (("apple-toggles", "apple toggles", "ios toggles"),),
+    "messages": (("messages", "chat bubbles", "message bubbles"),),
+    "swipe": (("swipe", "swipe transition"),),
+    "shortcut_rain": (("shortcut-rain", "shortcut rain", "keyboard shortcuts"),),
+    "check_pills": (("check-pills", "check pills", "checklist pills"),),
+    "led_sign": (("led-sign", "led sign", "neon sign"),),
+    "reel_frame": (("reel-frame", "reel frame", "social frame"),),
+    "backdrop_word": (("backdrop-word", "backdrop word", "giant backdrop text"),),
+    "spotlight": (("spotlight", "spot light"),),
+    "lean_in": (("lean-in", "lean in"),),
+    "match_cut": (("match-cut", "match cut"),),
+    "slow_push": (("slow-push", "slow push", "slow zoom"),),
+    "wave_trim": (("wave-trim", "wave trim", "waveform trim"),),
+}
+
+
 def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, Any]:
     duration = max(0.1, min(float(duration), 30.0))
     text = (prompt or "").lower()
     zoom_out = "zoom out" in text or "pull out" in text
-    zoom_in = ("zoom" in text or "punch" in text) and not zoom_out
-    fast = any(word in text for word in ("fast", "beat", "energetic", "dynamic", "reel"))
+    zoom_in = ("zoom" in text or "punch" in text or "lean-in" in text or "lean in" in text) and not zoom_out
+    fast = any(word in text for word in ("fast", "beat", "energetic", "dynamic", "reel", "match-cut", "match cut"))
     cinematic = "cinematic" in text
     title_match = re.search(r'(?:title|text|caption)\s*[:=]\s*["\']([^"\']{1,70})["\']', prompt or "", re.I)
     cuts = [t for t in beats if 0.65 <= t < duration - 0.45] if fast else []
@@ -39,14 +63,27 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
     if "green screen" in text or "chroma" in text: effects.append("green_screen_key")
     if "blue screen" in text: effects.append("blue_screen_key")
 
+    for effect, aliases in CREATOR_EFFECTS.items():
+        if any(alias in text for alias in aliases) and effect not in effects:
+            effects.append(effect)
+
+    if "match_cut" in effects and "beat_cuts" not in effects:
+        cuts = [t for t in beats if 0.45 <= t < duration - 0.35][:18]
+        points = [0.0] + cuts + [round(duration, 3)]
+        segments = [{"start": round(s, 3), "end": round(e, 3), "duration": round(e-s, 3)}
+                    for s, e in zip(points, points[1:]) if e-s >= 0.18]
+        if not segments:
+            segments = [{"start": 0.0, "end": round(duration, 3), "duration": round(duration, 3)}]
+
     return {
-        "version": 1, "duration": round(duration, 3), "prompt": (prompt or "")[:500],
+        "version": 2, "duration": round(duration, 3), "prompt": (prompt or "")[:500],
         "beat_count": len(beats), "beat_cuts": cuts, "segments": segments,
         "effects": effects, "title": title_match.group(1) if title_match else None,
         "profile": "cinematic" if cinematic else ("energetic" if fast else "clean"),
         "notes": [
             "Beat markers are estimates from audio energy, not guaranteed musical downbeats.",
             "Review beat cuts before export.",
-            "Chroma key removes green/blue screen to a black background; AI person cutout is not included."
+            "Creator overlays are original FFmpeg graphics; they are not copied templates.",
+            "Green/blue chroma key is basic color removal, not AI person segmentation."
         ]
     }
