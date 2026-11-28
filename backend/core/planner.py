@@ -4,13 +4,14 @@ import re
 from typing import Any
 
 
+# Expanded creator effects — kept lightweight, pure FFmpeg
 CREATOR_EFFECTS = {
-    # Original set
+    # Original
     "dot_reveal": ("dot-reveal", "dot reveal", "dotted reveal"),
     "locked_on": ("locked-on", "locked on", "lock-on", "lock on"),
     "huge_strike": ("huge-strike", "huge strike", "impact title"),
     "lineup": ("lineup", "line-up", "stacked lineup"),
-    "glass_widgets": ("glass-widgets", "glass widgets", "glass ui", "glass cards"),
+    "glass_widgets": ("glass-widgets", "glass widgets", "glass ui", "glass cards", "glass-ribbon", "glass"),
     "rabbit_hole": ("rabbit-hole", "rabbit hole", "tunnel zoom"),
     "pause_point": ("pause-point", "pause point", "pause marker"),
     "apple_toggles": ("apple-toggles", "apple toggles", "ios toggles"),
@@ -26,17 +27,20 @@ CREATOR_EFFECTS = {
     "match_cut": ("match-cut", "match cut"),
     "slow_push": ("slow-push", "slow push", "slow zoom"),
     "wave_trim": ("wave-trim", "wave trim", "waveform trim"),
-    # New free-tier creator effects (inspired by high-retention YouTube styles)
+    # Stronger creator styles
     "camera_punch": ("camera punch", "camera-punch", "punch zoom", "hard punch"),
     "whip_pan": ("whip pan", "whip-pan", "whip", "swipe pan"),
-    "kinetic_type": ("kinetic", "kinetic type", "kinetic typography", "kinetic text"),
-    "depth_reveal": ("depth reveal", "depth-reveal", "depth"),
+    "kinetic_type": ("kinetic", "kinetic type", "kinetic typography", "kinetic text", "bold bounce"),
+    "depth_reveal": ("depth reveal", "depth-reveal", "depth", "halo"),
     "organic_motion": ("organic", "organic motion", "liquid", "ripple"),
-    "tactile": ("tactile", "tactile texture", "film look", "cinematic grain"),
-    "soft_glow": ("glow", "soft glow", "bloom"),
+    "tactile": ("tactile", "tactile texture", "film look", "cinematic grain", "film grain"),
+    "soft_glow": ("glow", "soft glow", "bloom", "glow-cutout"),
     "impact_flash": ("flash", "impact flash", "white flash", "hit flash"),
     "lens_blur": ("lens blur", "lens-blur", "shallow depth"),
-    "speed_feel": ("speed ramp", "speed-ramp", "speed feel", "time remap"),
+    "neon": ("neon", "neon marquee", "neon-orbit"),
+    "poster_pop": ("poster", "poster-pop", "poster pop"),
+    "chaos": ("chaos", "chaos-stack", "brainrot"),
+    "clean_minimal": ("minimal", "clean", "minimal-mono"),
 }
 
 
@@ -45,41 +49,26 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
     text = (prompt or "").lower()
 
     zoom_out = "zoom out" in text or "pull out" in text
-    # Explicit camera_punch takes priority over generic zoom
     hard_punch = any(a in text for a in ("camera punch", "camera-punch", "hard punch"))
     zoom_in = (
         ("zoom" in text or "punch" in text or "lean-in" in text or "lean in" in text)
-        and not zoom_out
-        and not hard_punch
+        and not zoom_out and not hard_punch
     )
 
-    fast = any(
-        word in text
-        for word in (
-            "fast",
-            "beat",
-            "energetic",
-            "dynamic",
-            "reel",
-            "match-cut",
-            "match cut",
-            "whip",
-            "kinetic",
-        )
-    )
-    cinematic = "cinematic" in text or "documentary" in text or "essay" in text
+    fast = any(w in text for w in (
+        "fast", "beat", "energetic", "dynamic", "reel", "match-cut", "match cut",
+        "whip", "kinetic", "chaos", "brainrot", "retention"
+    ))
+    cinematic = any(w in text for w in ("cinematic", "documentary", "essay", "film look"))
 
-    # Title parsing
     title_match = re.search(
         r'(?:title|text|caption)\s*[:=]\s*["\']([^"\']{1,70})["\']',
-        prompt or "",
-        re.I,
+        prompt or "", re.I,
     )
     if not title_match:
         title_match = re.search(
             r'(?:title|text|caption)\s+["\']([^"\']{1,70})["\']',
-            prompt or "",
-            re.I,
+            prompt or "", re.I,
         )
 
     cuts = [t for t in beats if 0.65 <= t < duration - 0.45] if fast else []
@@ -87,17 +76,10 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
     points = [0.0] + cuts + [round(duration, 3)]
     segments = [
         {"start": round(s, 3), "end": round(e, 3), "duration": round(e - s, 3)}
-        for s, e in zip(points, points[1:])
-        if e - s >= 0.18
+        for s, e in zip(points, points[1:]) if e - s >= 0.18
     ]
     if not segments:
-        segments = [
-            {
-                "start": 0.0,
-                "end": round(duration, 3),
-                "duration": round(duration, 3),
-            }
-        ]
+        segments = [{"start": 0.0, "end": round(duration, 3), "duration": round(duration, 3)}]
 
     effects: list[str] = []
 
@@ -109,9 +91,9 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
         effects.append("zoom_out")
 
     if cinematic:
-        effects.extend(["contrast", "vignette"])
-        if "tactile" not in text and "grain" not in text:
-            effects.append("film_grain")
+        effects.extend(["contrast", "vignette", "tactile"])
+    if fast and "impact_flash" not in effects:
+        effects.append("impact_flash")
 
     if "sharpen" in text or "crisp" in text:
         effects.append("sharpen")
@@ -125,8 +107,6 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
         effects.append("sepia")
     if "blur" in text and "lens" not in text:
         effects.append("soft_blur")
-    if "film grain" in text or ("grain" in text and "tactile" not in text):
-        effects.append("film_grain")
     if "warm" in text:
         effects.append("warm_tone")
     if "cool" in text:
@@ -146,30 +126,27 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
         if any(alias in text for alias in aliases) and effect not in effects:
             effects.append(effect)
 
-    # Match-cut forces tighter beat cuts
+    # Smart defaults for popular styles
+    if "glass" in text and "glass_widgets" not in effects:
+        effects.append("glass_widgets")
+    if "neon" in text and "led_sign" not in effects:
+        effects.append("led_sign")
+        effects.append("soft_glow")
+
     if "match_cut" in effects:
         cuts = [t for t in beats if 0.45 <= t < duration - 0.35][:18]
         points = [0.0] + cuts + [round(duration, 3)]
         segments = [
-            {
-                "start": round(s, 3),
-                "end": round(e, 3),
-                "duration": round(e - s, 3),
-            }
-            for s, e in zip(points, points[1:])
-            if e - s >= 0.18
+            {"start": round(s, 3), "end": round(e, 3), "duration": round(e - s, 3)}
+            for s, e in zip(points, points[1:]) if e - s >= 0.18
         ]
         if not segments:
-            segments = [
-                {
-                    "start": 0.0,
-                    "end": round(duration, 3),
-                    "duration": round(duration, 3),
-                }
-            ]
+            segments = [{"start": 0.0, "end": round(duration, 3), "duration": round(duration, 3)}]
+
+    profile = "cinematic" if cinematic else ("energetic" if fast else "clean")
 
     return {
-        "version": 3,
+        "version": 5,
         "duration": round(duration, 3),
         "prompt": (prompt or "")[:500],
         "beat_count": len(beats),
@@ -177,13 +154,11 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
         "segments": segments,
         "effects": effects,
         "title": title_match.group(1) if title_match else None,
-        "profile": "cinematic" if cinematic else ("energetic" if fast else "clean"),
+        "profile": profile,
         "notes": [
-            "Beat markers are estimates from audio energy, not guaranteed musical downbeats.",
-            "Review beat cuts before export.",
-            "Creator overlays are original FFmpeg graphics; they are not copied templates.",
-            "Green/blue chroma key is basic color removal, not AI person segmentation.",
-            "Only one zoom / camera motion style is applied even if multiple keywords appear.",
-            "New free-tier effects: camera-punch, whip-pan, kinetic-type, depth-reveal, organic, tactile, glow, impact-flash, lens-blur.",
+            "Beat markers are estimates from audio energy.",
+            "Only one camera/zoom style is applied.",
+            "Green/blue key is basic colour removal, not AI cutout.",
+            "v0.5.0 — stronger creator styles (glass, kinetic, neon, chaos, poster).",
         ],
     }

@@ -13,81 +13,83 @@
         <span class="mark">CE</span>
         <div>
           <b>CRACK EDIT</b>
-          <small>LOCAL · 100% CPU · 30 SEC MAX</small>
+          <small>LOCAL · 100% CPU · v0.5.0</small>
         </div>
       </div>
-      <span class="pill"><i></i> LOCAL PROCESSING</span>
+      <span class="pill"><i></i> LOCAL ONLY</span>
     </header>
 
     <section class="hero">
       <p class="eyebrow">PROMPT-ASSISTED VIDEO EDITING</p>
       <h1>Your footage.<br><em>Your rhythm.</em></h1>
-      <p class="sub">Add a video, drop in your music, describe the edit. Runs 100% on CPU — safe for any laptop.</p>
+      <p class="sub">Fast high-energy edits. Pure CPU. No cloud. No Claude required.</p>
     </section>
 
     <section class="panel">
       <div class="section-head">
-        <div><span class="num">01</span><h2>Media input</h2></div>
+        <div><span class="num">01</span><h2>Media</h2></div>
         <span class="hint">MP4 · MOV · MKV · WEBM / MP3 · WAV · M4A</span>
       </div>
       <div class="upload-grid">
         <label class="drop" for="video">
           <span class="drop-icon">▣</span>
           <b>Source video</b>
-          <small>Required · up to 30 seconds · 250 MB</small>
+          <small>Required · max 30 seconds</small>
           <span id="videoName" class="filename">Choose a video file</span>
           <input id="video" type="file" accept="video/mp4,video/quicktime,video/x-matroska,video/webm">
         </label>
         <label class="drop" for="audio">
           <span class="drop-icon">♫</span>
-          <b>Music / audio track</b>
-          <small>Optional · beat analysis + soundtrack</small>
+          <b>Music / audio</b>
+          <small>Optional · beat analysis</small>
           <span id="audioName" class="filename">Choose an audio file</span>
           <input id="audio" type="file" accept="audio/*">
         </label>
       </div>
 
       <div class="section-head prompt-head">
-        <div><span class="num">02</span><h2>Editing direction</h2></div>
+        <div><span class="num">02</span><h2>Style prompt</h2></div>
         <span class="hint">PLAIN LANGUAGE</span>
       </div>
-      <textarea id="prompt" maxlength="500" placeholder="Example: camera punch, kinetic type, impact flash, title: 'AIFLUX', fade out."></textarea>
+      <textarea id="prompt" maxlength="500" placeholder="Example: camera punch, kinetic type, glass, impact flash, title: 'AIFLUX', fade out"></textarea>
 
       <div class="chips">
-        <button data-prompt="Fast reel, camera punch, kinetic type, impact flash, locked-on, glass-widgets, sharpen, fade out.">Creator punch</button>
-        <button data-prompt="Cinematic, slow-push, depth reveal, spotlight, tactile, soft glow, vignette, fade out.">Cinematic depth</button>
-        <button data-prompt="whip pan, kinetic type, lineup, messages, check-pills, led-sign, title: 'YOUR TITLE'.">Motion graphics</button>
-        <button data-prompt="organic motion, tactile, film grain, warm tone, soft glow, letterbox.">Organic film</button>
+        <button data-prompt="camera punch, kinetic type, impact flash, glass-widgets, locked-on, sharpen, fade out">Creator Punch</button>
+        <button data-prompt="cinematic, slow-push, depth reveal, tactile, soft glow, vignette, fade out">Cinematic</button>
+        <button data-prompt="whip pan, kinetic type, neon, led-sign, soft glow, title: 'YOUR TITLE'">Neon Kinetic</button>
+        <button data-prompt="chaos, kinetic type, impact flash, camera punch, sharpen">Chaos / Brainrot</button>
+        <button data-prompt="glass, clean minimal, soft glow, letterbox, fade out">Glass Clean</button>
+        <button data-prompt="organic motion, tactile, film grain, warm tone, letterbox">Organic Film</button>
       </div>
 
       <div class="section-head" style="margin-top:18px">
-        <div><span class="num">CPU</span><h2>Performance mode</h2></div>
+        <div><span class="num">CPU</span><h2>Performance</h2></div>
       </div>
       <select id="perfMode" style="width:100%;padding:10px 12px;border-radius:8px;border:1px solid #303b44;background:#0b0f13;color:#eef2f5;font:13px 'DM Sans';margin-bottom:16px">
-        <option value="auto">Auto Detect CPU (recommended)</option>
-        <option value="student">Student Laptop (Low RAM / Fast)</option>
-        <option value="high">High-Power Laptop (Max CPU Quality)</option>
+        <option value="auto">Auto Detect (recommended)</option>
+        <option value="student">Student Laptop (Fast / Low RAM)</option>
+        <option value="high">High-Power Laptop (Max Quality)</option>
       </select>
 
       <div class="actions">
         <button id="analyze" class="secondary">Analyse & build timeline</button>
         <button id="render" class="primary">Render video <span>↗</span></button>
       </div>
-      <p id="status" class="status" aria-live="polite">Ready when you are. 100% CPU — no GPU required.</p>
+      <p id="status" class="status" aria-live="polite">Ready. 100% CPU · private · local only.</p>
     </section>
 
     <section class="panel results">
       <div class="section-head">
-        <div><span class="num">03</span><h2>Generated edit plan</h2></div>
+        <div><span class="num">03</span><h2>Edit plan</h2></div>
         <span id="beatCount" class="hint">NO ANALYSIS YET</span>
       </div>
-      <pre id="plan">Your editable timeline will appear here after analysis.</pre>
+      <pre id="plan">Timeline will appear here after analysis.</pre>
       <a id="download" class="download hidden" href="#">Download MP4 export ↗</a>
     </section>
 
     <footer>
-      CRACK EDIT · FREE & LOCAL · 100% CPU · PYTHON + FFMPEG
-      <span>v0.4.0</span>
+      CRACK EDIT · PRIVATE · 100% CPU · PYTHON + FFMPEG
+      <span>v0.5.0</span>
     </footer>
   </main>
   <script src="/static/app.js"></script>

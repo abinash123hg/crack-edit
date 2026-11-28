@@ -1,63 +1,71 @@
-# CRACK EDIT v0.4.0
+# CRACK EDIT v0.5.0
 
-**Free, local, 100% CPU-only video editor for short high-energy clips.**
+**Private, local, 100% CPU-only video editor for high-energy short clips.**
 
-Upload a video (max 30s) + optional music + a plain-language prompt.  
-It detects beats, builds an edit plan, applies creator-style effects, and renders with pure **libx264** (no GPU, no NVENC, no CUDA).
+Upload a video (max 30s) + optional music + a plain-language prompt → beat detection → creator effects → FFmpeg render.
 
-Works on basic 4–8 GB student laptops and high-core machines.
+No cloud. No paid API. No Claude required. Runs on student laptops.
 
 ---
 
-## Key features (v0.4.0)
+## Why this exists
 
-- **100% CPU-only** — never uses GPU encoders
-- **Auto hardware profile**
-  - Student mode (≤8 GB RAM or ≤4 cores) → 720p, ultrafast, low heat
-  - High-power mode → 1080p, better quality, uses all CPU cores
-- One-click launcher (`start_crack_edit.bat`)
-- Auto storage cleaner (deletes jobs older than 30 minutes)
-- Beat detection + camera punches, kinetic type, impact flashes, tactile look, etc.
-- After Effects GHXZ companion toolkit included in `tools/ae/`
+Viprasol’s Claude Video Editing Skills is a powerful full editor (95 skills, transcription, mattes, platform delivery).  
+**CRACK EDIT** is the opposite: extremely lightweight, private, double-click, and focused on fast 15–30 second high-energy edits.
+
+Use Viprasol when you need a full AI pipeline with Claude.  
+Use CRACK EDIT when you just want quick, punchy results on any laptop.
+
+---
+
+## Features (v0.5.0)
+
+- 100% CPU (`libx264` only)
+- Auto Student / High-Power mode
+- Strong creator styles: camera punch, kinetic type, glass, neon, chaos, impact flash, tactile film look
+- Beat-aware cuts
+- One-click Windows launcher
+- Auto cleanup of old jobs (30 min)
+- After Effects GHXZ companion toolkit included
 
 ---
 
 ## Quick start
 
-1. Double-click **`start_crack_edit.bat`**
-2. Browser opens at http://127.0.0.1:8765
-3. Upload video + music → choose performance mode → Analyse → Render
+```bash
+git pull
+# then double-click:
+start_crack_edit.bat
+```
+
+Browser opens at http://127.0.0.1:8765
 
 ---
 
-## Performance modes
+## Example prompts
 
-| Mode | When | Output | FFmpeg |
-|------|------|--------|--------|
-| Auto | Default | Detects RAM + cores | — |
-| Student | Low RAM / few cores | 720p, fast | `-preset ultrafast -crf 22 -threads 2` |
-| High-Power | >8 GB + >4 cores | 1080p | `-preset fast -crf 17 -threads 0` |
-
-Both modes use **libx264** only.
+```
+camera punch, kinetic type, impact flash, glass, title: 'AIFLUX'
+cinematic, slow-push, depth reveal, tactile, soft glow
+whip pan, neon, kinetic type, led-sign
+chaos, kinetic type, camera punch, sharpen
+glass, clean minimal, letterbox, fade out
+```
 
 ---
 
-## Project structure
+## Structure
 
 ```
 crack-edit/
-├── backend/
-│   ├── app.py
-│   ├── hardware_profile.py   ← CPU/RAM detection
-│   └── core/                 ← audio, planner, render
-├── frontend/
-├── tools/ae/                 ← After Effects GHXZ toolkit
-├── tools/ffmpeg/             ← crisp export scripts
-├── start_crack_edit.bat
-└── requirements.txt
+├── backend/          # FastAPI + planner + render
+├── frontend/         # simple UI
+├── tools/ae/         # After Effects GHXZ toolkit
+├── tools/ffmpeg/     # crisp export scripts
+└── start_crack_edit.bat
 ```
 
 ---
 
 ## Licence
-MIT. FFmpeg is an external dependency.
+MIT. Private repo — only you have access.
