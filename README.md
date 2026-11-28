@@ -4,18 +4,19 @@
 
 This is an original implementation; it does not copy Claude Video Effects or its code.
 
-## MVP features
-- Local browser UI; no paid API, cloud upload, account, or AI API key.
-- Video + optional separate music/audio upload; hard 30-second source limit.
-- Lightweight audio beat-candidate detection (PCM energy/positive energy flux; no neural model).
-- Prompt-driven beat cuts, punch zoom in/out, contrast/saturation, sharpen, vignette, fade in/out, title overlay, monochrome, sepia, blur, film grain, warm/cool tone, mirror/flip, letterbox bars, and green/blue-screen chroma key.
-- Editable JSON plan and MP4 export using FFmpeg.
-- Upload size/type checks, FFprobe validation, per-job temporary folders.
+## Editing effects
+- Beat cuts, punch zoom in/out, slow push, lean-in, rabbit-hole zoom, match-cut timing.
+- Dot reveal grid, locked-on crosshair, huge-strike headline, lineup typography, glass-widget panels.
+- Pause-point marker, Apple-style toggle graphic, message bubbles, swipe marker, shortcut-rain typography, check pills, LED-sign headline, reel frame.
+- Backdrop word, spotlight, wave-trim progress line, contrast/saturation, sharpen, vignette, fade in/out, monochrome, sepia, blur, film grain, warm/cool tone, mirror/flip, letterbox bars, and green/blue-screen chroma key.
+- Effects are selected by plain-language prompt keywords and appear in the editable JSON plan.
 
 ## Honest limitations
-- Beat markers are estimates, not guaranteed musical downbeats; inspect the timeline before export.
-- Green/blue-screen chroma key composites the keyed subject over black. Automatic person cutout from arbitrary backgrounds is not included.
-- Advanced rotoscoping, arbitrary masks, object tracking, speed ramps, multi-layer timeline editing, and keyframe animation are future work.
+- Beat markers are estimates, not guaranteed musical downbeats; inspect beat cuts before export.
+- These named creator effects are original graphic overlays / FFmpeg filter treatments inspired by the effect names, not pixel-identical copies of any reference edit.
+- Pause-point is a visual pause callout, not a true freeze-frame; swipe is a graphic swipe marker, not a multi-scene transition.
+- Green/blue-screen chroma key removes a selected color over black. Automatic person cutout from arbitrary backgrounds is not included.
+- Advanced rotoscoping, arbitrary animated masks, object tracking, speed ramps, keyframe animation, and multi-layer timeline editing are future work.
 - Prompt interpretation is rule-based in this lightweight offline version, not a generative AI model.
 - Rendering uses CPU-friendly FFmpeg settings; 720p input is recommended on low-memory computers.
 
@@ -36,7 +37,7 @@ Open http://127.0.0.1:8765
 
 ## Workflow
 1. Upload a video no longer than 30 seconds and optional audio.
-2. Describe the style (example: "fast cinematic reel, cut on beats, punch zooms, high contrast, title: 'AIFLUX', fade out").
+2. Describe the style (example: "fast reel, dot-reveal, locked-on, glass-widgets, rabbit-hole, check-pills, title: 'AIFLUX', fade out").
 3. Analyse, inspect the beat markers/edit plan, and render.
 
 ## API
@@ -46,4 +47,4 @@ Open http://127.0.0.1:8765
 - `GET /api/download/{job_id}`
 
 ## Licence
-MIT. FFmpeg is an external dependency; its own licensing depends on the build installed by the user. No third-party source code is vendored.
+MIT. FFmpeg is an external dependency; its own licensing depends on the build installed by the user.
