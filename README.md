@@ -16,6 +16,7 @@ The Quick Edit pipeline validates each clip, estimates the music BPM, trims clip
 
 - Automatically selects Ultra Low-RAM mode on machines with 4 GB RAM or less.
 - Ultra Low-RAM export uses 480×854 vertical video, 24 FPS, one FFmpeg thread and the ultrafast H.264 preset.
+- Quick Edit render joins clips at the selected performance profile before export: Student mode keeps 720×1280 and High-Power mode keeps native 1080×1920 through the render pipeline. Auto mode still selects a safe profile from detected hardware.
 - Intermediate montage is also encoded at 480×854 with one FFmpeg thread.
 - No Ollama, local LLM, GPU, cloud service or paid API is required.
 - 3 GB Windows systems may still need to close browsers and other applications before rendering. Export can be slow and is not guaranteed on every 3 GB device.
