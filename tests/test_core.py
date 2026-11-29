@@ -4,6 +4,9 @@ from backend.core.planner import build_plan, validate_edit_plan
 from backend.core.pro_pipeline import is_valid_vertical_resolution
 from backend.core.media import MediaError
 from backend.core.media import snap_duration_to_beat
+from backend.core.speed_ramp import generate_bezier_speed_ramp_filter, cubic_bezier_ease
+from backend.core.camera_fx import build_ae_camera_rig_filter
+from backend.core.render import build_master_viral_filtergraph
 
 
 class PlannerTests(unittest.TestCase):
@@ -72,10 +75,6 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(snap_duration_to_beat(0.3, 0.5), 0.3)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ValidationTests(unittest.TestCase):
     def test_valid_plan_is_accepted(self):
         plan = build_plan(8, "cinematic", [])
@@ -112,7 +111,6 @@ class ValidationTests(unittest.TestCase):
             validate_edit_plan(plan, 8)
 
 
-
 class SpeedRampTests(unittest.TestCase):
     def test_speed_ramp_prompt_builds_eased_keyframes(self):
         plan = build_plan(10, "phonk beat sync with smooth speed ramping", [1, 2, 3])
@@ -139,6 +137,49 @@ class SpeedRampTests(unittest.TestCase):
         plan["speed_ramp"]["keyframes"][2]["time"] = 0.1
         with self.assertRaises(MediaError):
             validate_edit_plan(plan, 10)
+
+    def test_cubic_bezier_ease_bounds(self):
+        self.assertAlmostEqual(cubic_bezier_ease(0.0), 0.0)
+        self.assertAlmostEqual(cubic_bezier_ease(1.0), 1.0)
+        self.assertGreater(cubic_bezier_ease(0.5), 0.4)
+        self.assertLess(cubic_bezier_ease(0.5), 0.6)
+
+    def test_generate_bezier_speed_ramp_filter_syntax(self):
+        filt = generate_bezier_speed_ramp_filter([1.0, 2.5], enable_optical_flow=True)
+        self.assertIn("setpts=", filt)
+        self.assertIn("minterpolate=", filt)
+        self.assertIn("tmix=", filt)
+        self.assertIn("2.4", filt)  # fast speed inverse appears as multiplier
+
+    def test_generate_bezier_empty_beats(self):
+        filt = generate_bezier_speed_ramp_filter([], enable_optical_flow=False)
+        self.assertIn("setpts=", filt)
+        self.assertNotIn("minterpolate", filt)
+
+
+class CameraFxTests(unittest.TestCase):
+    def test_camera_rig_pulse_mode(self):
+        filt = build_ae_camera_rig_filter([1.2, 3.0], zoom_mode="pulse_in_out")
+        self.assertIn("scale=", filt)
+        self.assertIn("crop=", filt)
+        self.assertIn("cos(2*PI*t/3.0)", filt)
+
+    def test_camera_rig_no_beats(self):
+        filt = build_ae_camera_rig_filter([], zoom_mode="zoom_in")
+        self.assertIn("scale=", filt)
+
+
+class ViralFiltergraphTests(unittest.TestCase):
+    def test_master_filtergraph_contains_watermark(self):
+        graph = build_master_viral_filtergraph([1.0], watermark_text="TEST BRAND")
+        self.assertIn("drawtext=", graph)
+        self.assertIn("TEST BRAND", graph)
+        self.assertIn("1080:1920", graph)
+        self.assertIn("fps=60", graph)
+
+    def test_master_filtergraph_rgb_split(self):
+        graph = build_master_viral_filtergraph([0.5, 1.5])
+        self.assertIn("rgbashift=", graph)
 
 
 if __name__ == "__main__":

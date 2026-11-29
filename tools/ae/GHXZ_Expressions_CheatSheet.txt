@@ -118,6 +118,62 @@ value + [
 // value + Math.sin(time * 3) * 0.02;
 
 --------------------------------------------------------------------
+7. BEAT-SYNCED CAMERA SHAKE (Audio Amplitude threshold)
+   Property: Position
+--------------------------------------------------------------------
+// Requires an "Audio Amplitude" layer with "Both Channels" Slider
+try {
+  var amp = thisComp.layer("Audio Amplitude").effect("Both Channels")("Slider");
+  var threshold = 26;
+  if (amp > threshold) {
+    wiggle(18, (amp - threshold) * 1.4);
+  } else {
+    wiggle(1.2, 3);
+  }
+} catch (e) {
+  wiggle(1.2, 3);
+}
+
+--------------------------------------------------------------------
+8. AUTO-SIZING WATERMARK BADGE (sourceRectAtTime)
+   Property: Scale  (on a text layer or badge group)
+--------------------------------------------------------------------
+// Keeps the watermark at a consistent visual size relative to the text
+var s = sourceRectAtTime(time, false);
+var targetWidth = thisComp.width * 0.18;   // 18% of comp width
+var scaleFactor = targetWidth / Math.max(1, s.width);
+[scaleFactor * 100, scaleFactor * 100];
+
+--------------------------------------------------------------------
+9. INERTIAL BOUNCE OVERSHOOT (Scale or Position)
+--------------------------------------------------------------------
+// Classic bounce with overshoot – paste on Scale or Position
+var freq = 3.0;
+var decay = 5.0;
+var n = 0;
+if (numKeys > 0) {
+  n = nearestKey(time).index;
+  if (key(n).time > time) n--;
+}
+if (n > 0) {
+  var t = time - key(n).time;
+  var amp = velocityAtTime(key(n).time - thisComp.frameDuration);
+  value + amp * (Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t));
+} else {
+  value;
+}
+
+--------------------------------------------------------------------
+10. TURBULENT DISPLACE FIRE FLICKER
+    Property: Evolution / Amount on Turbulent Displace
+--------------------------------------------------------------------
+// Evolution (on Turbulent Displace effect)
+time * 180;
+
+// Amount (on Turbulent Displace effect)
+12 + wiggle(4, 6);
+
+--------------------------------------------------------------------
 TIPS
 --------------------------------------------------------------------
 • Always add Motion Tile (Output 200%, Mirror Edges ON) before heavy
