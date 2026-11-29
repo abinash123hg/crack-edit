@@ -65,7 +65,16 @@ def analyze_beats(path: Path, duration: float, sample_rate: int = 11025) -> dict
         bpm = int(round(bpm))
         spread = statistics.pstdev(intervals) if len(intervals) > 1 else 0.0
         confidence = round(max(0.0, min(1.0, 1.0 - spread / max(interval, 0.01))), 2)
-    return {"beats": candidates[:240], "bpm": bpm, "confidence": confidence}
+    # Late-feel correction: shift onset markers slightly earlier (default -35 ms)
+    lead_ms = -35.0
+    lead_s = lead_ms / 1000.0
+    shifted = [round(max(0.0, b + lead_s), 3) for b in candidates[:240]]
+    return {
+        "beats": shifted,
+        "bpm": bpm,
+        "confidence": confidence,
+        "lead_ms": lead_ms,
+    }
 
 
 def detect_beats(path: Path, duration: float, sample_rate: int = 11025) -> list[float]:
