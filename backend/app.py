@@ -224,6 +224,12 @@ async def analyze(
         plan["bpm"] = beat_report.get("bpm")
         plan["beat_synced_clip_boundaries"] = source_report.get("beat_synced", False)
         (folder / "plan.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
+        (folder / "analysis.json").write_text(json.dumps({
+            "source_name": source.name,
+            "audio_name": audio_path.name if audio_path else None,
+            "beat_report": beat_report,
+            "source_report": source_report,
+        }), encoding="utf-8")
         return {
             "job_id": folder.name, "duration": info["duration"], "source": source_report,
             "audio_source": "uploaded_music" if audio_path else "video_audio",
