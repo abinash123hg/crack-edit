@@ -137,3 +137,62 @@ def join_video_clips(
         "resolution": f"{width}x{height}",
         "fps": fps,
     }
+
+
+def pick_sharpest_window(
+    video: Path,
+    window_s: float = 1.5,
+    sample_every: float = 0.25,
+) -> dict[str, Any]:
+    """Pick the sharpest ~window_s span inside a short clip using Laplacian energy.
+    Fast CPU path: samples a few frames via ffmpeg + pure Python variance proxy.
+    Returns start/end offsets relative to the clip.
+    """
+    info = probe(video)
+    duration = float(info["duration"])
+    window_s = max(0.4, min(window_s, max(0.4, duration)))
+    if duration <= window_s + 0.05:
+        return {"start": 0.0, "end": round(duration, 3), "score": 0.0, "method": "full_clip"}
+
+    require_binary("ffmpeg")
+    # Sample grayscale frames as raw bytes and score simple energy (proxy for sharpness)
+    step = max(0.15, sample_every)
+    times = []
+    t0 = 0.0
+    while t0 + window_s <= duration + 1e-6:
+        times.append(round(t0, 3))
+        t0 += step
+    if not times:
+        times = [0.0]
+
+    best_t, best_score = 0.0, -1.0
+    for start in times:
+        mid = start + window_s * 0.5
+        cmd = [
+            "ffmpeg", "-v", "error", "-ss", f"{mid:.3f}", "-i", str(video),
+            "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "160x90", "-",
+        ]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=20, check=True)
+            data = proc.stdout
+            if len(data) < 100:
+                continue
+            # Mean absolute neighbor difference as sharpness proxy
+            total = 0
+            count = 0
+            for i in range(1, len(data)):
+                total += abs(data[i] - data[i - 1])
+                count += 1
+            score = total / max(1, count)
+            if score > best_score:
+                best_score = score
+                best_t = start
+        except Exception:
+            continue
+    end = min(duration, best_t + window_s)
+    return {
+        "start": round(best_t, 3),
+        "end": round(end, 3),
+        "score": round(float(best_score), 4),
+        "method": "laplacian_proxy",
+    }
