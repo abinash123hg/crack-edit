@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from .media import MediaError, probe, require_binary, run
 
@@ -92,3 +92,55 @@ def apply_speed_ramp(video_path: Path, ramp: dict[str, Any], profile: dict[str, 
         "curve_samples_per_keyframe_interval": 8,
         "duration_preserved": True,
     }
+
+
+# ---------------------------------------------------------------------------
+# NEW: True AE-style Bezier S-Curve + Optical Flow helpers (additive)
+# ---------------------------------------------------------------------------
+
+def cubic_bezier_ease(t: float) -> float:
+    """After Effects Easy-Ease S-Curve (0.0 to 1.0)."""
+    return t * t * (3.0 - 2.0 * t)
+
+
+def generate_bezier_speed_ramp_filter(
+    beat_times: Sequence[float] | None = None,
+    fast_speed: float = 2.4,
+    slow_speed: float = 0.40,
+    enable_optical_flow: bool = True,
+) -> str:
+    """
+    Builds an FFmpeg setpts + minterpolate filter string that ramps fast into
+    bass drops and glides into smooth 60fps optical-flow slow motion.
+
+    This is an additive helper – the classic keyframe system above remains the
+    primary path used by the rest of the pipeline.
+    """
+    beat_times = list(beat_times or [])
+
+    if not beat_times:
+        pts_expr = "PTS-STARTPTS"
+    else:
+        # Nested if conditions: speed up just before each beat, slow-mo on impact
+        multiplier = "1.0"
+        for b in reversed(beat_times):
+            pre_start = max(0.0, b - 0.35)
+            post_end = b + 0.65
+            multiplier = (
+                f"if(between(T,{pre_start:.3f},{b:.3f}),{1.0 / fast_speed:.3f},"
+                f"if(between(T,{b:.3f},{post_end:.3f}),{1.0 / slow_speed:.3f},{multiplier}))"
+            )
+        pts_expr = f"(PTS-STARTPTS)*({multiplier})"
+
+    filters = [f"setpts='{pts_expr}'"]
+
+    if enable_optical_flow:
+        # Twixtor-like smooth frame interpolation for slow-motion ramps
+        filters.append(
+            "minterpolate=fps=60:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1"
+        )
+
+    # Subtle motion blur during fast speed spikes
+    filters.append("tmix=frames=2:weights='1 0.35'")
+
+    return ",".join(filters)
