@@ -150,9 +150,15 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
     transition = "cut"
     if "dissolve" in text or "cross dissolve" in text:
         transition = "dissolve"
+    elif "iris" in text or "circle wipe" in text or "circle open" in text:
+        transition = "iris"
+    elif "tv close" in text or "tv-close" in text or "radial" in text:
+        transition = "tv_close"
+    elif "glitch" in text or "rgb shift" in text:
+        transition = "glitch"
     elif "wipe" in text:
         transition = "wipe"
-    elif "slide transition" in text or "slide cut" in text:
+    elif "slide transition" in text or "slide cut" in text or "whip" in text:
         transition = "slide"
     elif "crossfade" in text or "fade transition" in text:
         transition = "fade"
@@ -173,7 +179,7 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
         }
 
     return {
-        "version": 6,
+        "version": 7,
         "duration": round(duration, 3),
         "prompt": (prompt or "")[:500],
         "beat_count": len(beats),
@@ -188,7 +194,7 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
             "Beat markers are estimates from audio energy.",
             "Only one camera/zoom style is applied.",
             "Green/blue key is basic colour removal, not AI cutout.",
-            "v0.5.0 — stronger creator styles (glass, kinetic, neon, chaos, poster).",
+            "v0.9.3 — lead_ms beat grid, expanded transitions, wired studio controls.",
         ],
     }
 
@@ -232,7 +238,7 @@ def validate_edit_plan(plan: dict[str, Any], source_duration: float) -> dict[str
         raise MediaError("The timeline does not cover the complete edit duration.")
 
     transition = plan.get("transition", "cut")
-    if not isinstance(transition, str) or transition not in {"cut", "fade", "dissolve", "wipe", "slide"}:
+    if not isinstance(transition, str) or transition not in {"cut", "fade", "dissolve", "wipe", "slide", "iris", "tv_close", "glitch"}:
         raise MediaError("Unsupported timeline transition.")
     effects = plan.get("effects", [])
     allowed_effects = set(CREATOR_EFFECTS) | {
