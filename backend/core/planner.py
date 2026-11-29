@@ -157,8 +157,23 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
     elif "crossfade" in text or "fade transition" in text:
         transition = "fade"
 
+    speed_ramp_requested = any(term in text for term in ("speed ramp", "speed-ramp", "speed ramping", "velocity edit"))
+    speed_ramp = None
+    if speed_ramp_requested:
+        speed_ramp = {
+            "enabled": True,
+            "keyframes": [
+                {"time": 0.0, "speed": 1.0},
+                {"time": 0.28, "speed": 1.0},
+                {"time": 0.42, "speed": 2.8},
+                {"time": 0.58, "speed": 0.4},
+                {"time": 0.74, "speed": 1.0},
+                {"time": 1.0, "speed": 1.0},
+            ],
+        }
+
     return {
-        "version": 5,
+        "version": 6,
         "duration": round(duration, 3),
         "prompt": (prompt or "")[:500],
         "beat_count": len(beats),
@@ -168,6 +183,7 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
         "title": title_match.group(1) if title_match else None,
         "profile": profile,
         "transition": transition,
+        "speed_ramp": speed_ramp,
         "notes": [
             "Beat markers are estimates from audio energy.",
             "Only one camera/zoom style is applied.",
@@ -231,7 +247,38 @@ def validate_edit_plan(plan: dict[str, Any], source_duration: float) -> dict[str
     if title is not None and (not isinstance(title, str) or len(title) > 70):
         raise MediaError("Edit title must be plain text of 70 characters or fewer.")
 
+    speed_ramp = plan.get("speed_ramp")
+    if speed_ramp is not None:
+        if not isinstance(speed_ramp, dict) or not isinstance(speed_ramp.get("enabled"), bool):
+            raise MediaError("Speed-ramp settings are invalid.")
+        if speed_ramp["enabled"]:
+            keyframes = speed_ramp.get("keyframes")
+            if not isinstance(keyframes, list) or not 2 <= len(keyframes) <= 12:
+                raise MediaError("Speed ramp needs 2 to 12 keyframes.")
+            previous_time = -1.0
+            clean_keyframes = []
+            for keyframe in keyframes:
+                if not isinstance(keyframe, dict):
+                    raise MediaError("Speed-ramp keyframe is invalid.")
+                try:
+                    point = float(keyframe["time"])
+                    speed = float(keyframe["speed"])
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise MediaError("Speed-ramp keyframe values are invalid.") from exc
+                if not math.isfinite(point) or not math.isfinite(speed):
+                    raise MediaError("Speed-ramp keyframes must be finite numbers.")
+                if point < 0 or point > 1 or point <= previous_time or speed < 0.25 or speed > 4.0:
+                    raise MediaError("Speed-ramp keyframes must be ordered from 0–1 with speeds from 0.25x–4x.")
+                previous_time = point
+                clean_keyframes.append({"time": point, "speed": speed})
+            if abs(clean_keyframes[0]["time"]) > 1e-6 or abs(clean_keyframes[-1]["time"] - 1.0) > 1e-6:
+                raise MediaError("Speed-ramp keyframes must cover the complete clip.")
+            speed_ramp = {"enabled": True, "keyframes": clean_keyframes}
+        else:
+            speed_ramp = {"enabled": False, "keyframes": []}
+
     clean = dict(plan)
+    clean["speed_ramp"] = speed_ramp
     clean["duration"] = round(duration, 3)
     clean["transition"] = transition
     clean["effects"] = list(dict.fromkeys(effects))
