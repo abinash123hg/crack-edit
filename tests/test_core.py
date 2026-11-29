@@ -7,6 +7,7 @@ from backend.core.media import snap_duration_to_beat
 from backend.core.speed_ramp import generate_bezier_speed_ramp_filter, cubic_bezier_ease
 from backend.core.camera_fx import build_ae_camera_rig_filter
 from backend.core.render import build_master_viral_filtergraph
+from backend.core.text_templates import build_text_filtergraph, list_templates, needs_subject_mask
 
 
 class PlannerTests(unittest.TestCase):
@@ -149,7 +150,8 @@ class SpeedRampTests(unittest.TestCase):
         self.assertIn("setpts=", filt)
         self.assertIn("minterpolate=", filt)
         self.assertIn("tmix=", filt)
-        self.assertIn("2.4", filt)  # fast speed inverse appears as multiplier
+        # 1/2.4 ≈ 0.417 appears as the fast-speed multiplier
+        self.assertIn("0.417", filt)
 
     def test_generate_bezier_empty_beats(self):
         filt = generate_bezier_speed_ramp_filter([], enable_optical_flow=False)
@@ -180,6 +182,39 @@ class ViralFiltergraphTests(unittest.TestCase):
     def test_master_filtergraph_rgb_split(self):
         graph = build_master_viral_filtergraph([0.5, 1.5])
         self.assertIn("rgbashift=", graph)
+
+
+class TextTemplateTests(unittest.TestCase):
+    def test_list_templates(self):
+        items = list_templates()
+        self.assertGreaterEqual(len(items), 8)
+        ids = {t["id"] for t in items}
+        self.assertIn("royal_gold", ids)
+        self.assertIn("kinetic_viral_pop", ids)
+
+    def test_build_filtergraph_basic(self):
+        graph = build_text_filtergraph("HELLO", template_id="royal_gold")
+        self.assertIn("[0:v]", graph)
+        self.assertIn("[vtext]", graph)
+        self.assertIn("drawtext=", graph)
+        self.assertIn("HELLO", graph)
+
+    def test_per_word_kinetic(self):
+        graph = build_text_filtergraph(
+            "ONE TWO THREE",
+            template_id="kinetic_viral_pop",
+            beat_times=[0.5, 1.0, 1.5, 2.0],
+            sync_to_beats=True,
+            duration=5.0,
+        )
+        self.assertIn("enable=", graph)
+        self.assertIn("ONE", graph)
+        self.assertIn("TWO", graph)
+
+    def test_needs_subject_mask(self):
+        self.assertTrue(needs_subject_mask("behind_subject_3d", "center_3d"))
+        self.assertTrue(needs_subject_mask("royal_gold", "behind_subject"))
+        self.assertFalse(needs_subject_mask("royal_gold", "center_3d"))
 
 
 if __name__ == "__main__":

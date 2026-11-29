@@ -86,7 +86,7 @@ def _escape(text: str) -> str:
 
 
 def _split_words(text: str) -> list[str]:
-    return [w for w in text.replace("\n", " ").split() if w.strip()][:12]  # cap for filter length
+    return [w for w in text.replace("\n", " ").split() if w.strip()][:12]
 
 
 def _word_timings(
@@ -95,12 +95,10 @@ def _word_timings(
     duration: float,
     sync_to_beats: bool,
 ) -> list[tuple[str, float, float]]:
-    """Return (word, start, end) for each word. Prefer beat timestamps when available."""
     if not words:
         return []
     n = len(words)
     if sync_to_beats and beat_times and len(beat_times) >= 2:
-        # Map words onto successive beats; hold until next beat or +0.55s
         beats = sorted(float(b) for b in beat_times if 0 <= float(b) < duration)
         if not beats:
             beats = [duration * (i + 1) / (n + 1) for i in range(n)]
@@ -114,7 +112,6 @@ def _word_timings(
                 end = min(duration, start + 0.5)
             result.append((word, start, end))
         return result
-    # Even pacing across duration (leave 0.3s head/tail)
     usable = max(0.5, duration - 0.6)
     slot = usable / n
     return [
@@ -132,10 +129,6 @@ def build_text_filtergraph(
     duration: float = 10.0,
     font_path: str = "/Windows/Fonts/arialbd.ttf",
 ) -> str:
-    """
-    Multi-layer FFmpeg text filtergraph.
-    For kinetic / cyber styles with sync_to_beats, emits per-word timed drawtext.
-    """
     tpl = TEMPLATES.get(template_id, TEMPLATES["royal_gold"])
     pos = PLACEMENTS.get(placement, PLACEMENTS["center_3d"])
     style = tpl["style"]
@@ -153,8 +146,6 @@ def build_text_filtergraph(
         layers: list[str] = []
         for i, (word, t0, t1) in enumerate(timings):
             safe = _escape(word)
-            # Stack words vertically slightly for readability, or same line with enable
-            # Same baseline; only one active at a time via enable
             en = f"enable='between(t\\,{t0:.3f}\\,{t1:.3f})'"
             col = accent if i % 2 else secondary
             layers.append(
@@ -175,7 +166,7 @@ def build_text_filtergraph(
     if style == "kinetic_bounce":
         fontsize = "h*0.08"
 
-    layers = []
+    layers: list[str] = []
 
     if style == "serif_gold":
         layers += [
@@ -232,7 +223,8 @@ def build_text_filtergraph(
             f"fontsize={fontsize}:x={x}:y={y}:borderw=2:bordercolor=black@0.6"
         )
 
-    return f"[0:v]{",".join(layers)}[vtext]"
+    joined = ",".join(layers)
+    return f"[0:v]{joined}[vtext]"
 
 
 def list_templates() -> list[dict[str, str]]:
@@ -240,5 +232,4 @@ def list_templates() -> list[dict[str, str]]:
 
 
 def needs_subject_mask(template_id: str, placement: str) -> bool:
-    """True when the pipeline should run AI subject masking for text-behind."""
     return template_id == "behind_subject_3d" or placement == "behind_subject"
