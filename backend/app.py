@@ -14,6 +14,7 @@ from .core.audio import analyze_beats
 from .core.media import AUDIO_EXTS, MAX_UPLOAD_BYTES, MediaError, check_video, join_video_clips, probe, validate_upload
 from .core.planner import build_plan, validate_edit_plan
 from .core.render import render_video
+from .core.speed_ramp import apply_speed_ramp
 from .core.pro_pipeline import burn_subtitles, mix_audio_tracks, quality_check, transcribe_to_srt
 from .hardware_profile import detect_profile
 
@@ -207,6 +208,7 @@ async def render(
         force = None if performance_mode in ("", "auto") else performance_mode
         output = folder / "crack-edit-export.mp4"
         used_profile = render_video(source, None, output, edit_plan, force)
+        speed_ramp_report = apply_speed_ramp(output, edit_plan.get("speed_ramp"), used_profile)
         audio_report = mix_audio_tracks(output, source, voiceover_path, audio_path)
         caption_report = None
         if captions:
@@ -225,7 +227,8 @@ async def render(
             "job_id": folder.name, "download_url": f"/api/download/{folder.name}",
             "filename": output.name, "size_bytes": output.stat().st_size,
             "plan": edit_plan, "source": source_report, "performance": used_profile,
-            "audio_mix": audio_report, "captions": caption_report, "quality_check": qc_report,
+            "audio_mix": audio_report, "speed_ramp": speed_ramp_report,
+            "captions": caption_report, "quality_check": qc_report,
         }
     except (MediaError, OSError) as exc:
         shutil.rmtree(folder, ignore_errors=True)
