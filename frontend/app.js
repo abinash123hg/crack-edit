@@ -15,6 +15,7 @@ $("audio").addEventListener("change", (event) => {
 $("voiceover").addEventListener("change", (event) => {
   $("voiceoverName").textContent = event.target.files[0]?.name || "Choose voiceover";
 });
+$("prompt").addEventListener("input", () => { latestPlan = null; });
 document.querySelectorAll("[data-prompt]").forEach((button) =>
   button.addEventListener("click", () => { $("prompt").value = button.dataset.prompt; latestPlan = null; })
 );
@@ -22,6 +23,15 @@ document.querySelectorAll("[data-prompt]").forEach((button) =>
 function setStatus(message, type = "") {
   $("status").textContent = message;
   $("status").className = "status " + type;
+}
+function editKey() {
+  const clips = [...$("clips").files].map(file => [file.name, file.size, file.lastModified]);
+  const audio = $("audio").files[0];
+  return JSON.stringify({
+    prompt: $("prompt").value,
+    clips,
+    audio: audio ? [audio.name, audio.size, audio.lastModified] : null
+  });
 }
 function formData() {
   const clips = [...$("clips").files];
@@ -52,12 +62,17 @@ $("analyze").addEventListener("click", async () => {
   try {
     $("analyze").disabled = true; $("render").disabled = true;
     setStatus("Checking clips, joining a low-resolution preview and analysing music beats…");
+    const submittedKey = editKey();
     const result = await request("/api/analyze", formData());
-    latestPlan = result.plan;
+    latestPlan = editKey() === submittedKey ? result.plan : null;
     $("plan").textContent = JSON.stringify({source: result.source, bpm: result.bpm_estimate, confidence: result.beat_confidence, plan: result.plan}, null, 2);
     $("beatCount").textContent = (result.source?.clip_count || 0) + " CLIPS · " +
       result.beat_markers.length + " BEATS" + (result.bpm_estimate ? " · ~" + result.bpm_estimate + " BPM" : "");
-    setStatus("Timeline ready. Clip boundaries are " + (result.source?.beat_synced ? "snapped to the music beat." : "not beat-snapped (BPM unavailable)."), "ok");
+    if (latestPlan) {
+      setStatus("Timeline ready. Clip boundaries are " + (result.source?.beat_synced ? "snapped to the music beat." : "not beat-snapped (BPM unavailable)."), "ok");
+    } else {
+      setStatus("Your media or prompt changed during analysis. Analyse again before using that timeline.", "error");
+    }
   } catch (error) { setStatus(error.message, "error"); }
   finally { $("analyze").disabled = false; $("render").disabled = false; }
 });

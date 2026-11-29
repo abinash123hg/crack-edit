@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
+
+from .media import MediaError
 
 
 # Expanded creator effects — kept lightweight, pure FFmpeg
@@ -172,3 +175,68 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
             "v0.5.0 — stronger creator styles (glass, kinetic, neon, chaos, poster).",
         ],
     }
+
+
+
+def validate_edit_plan(plan: dict[str, Any], source_duration: float) -> dict[str, Any]:
+    """Reject malformed or unsafe client plans before building an FFmpeg graph."""
+    if not isinstance(plan, dict):
+        raise MediaError("Invalid edit plan. Analyse the clips again.")
+    try:
+        duration = float(plan["duration"])
+        source_duration = float(source_duration)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise MediaError("Invalid edit plan duration. Analyse the clips again.") from exc
+    if not math.isfinite(duration) or not math.isfinite(source_duration):
+        raise MediaError("Edit plan duration must be a finite number.")
+    if duration < 0.1 or duration > 60.0 or duration > source_duration + 0.15:
+        raise MediaError("Edit plan duration is outside the uploaded video's duration.")
+
+    segments = plan.get("segments")
+    if not isinstance(segments, list) or not segments or len(segments) > 19:
+        raise MediaError("Edit plan must contain between 1 and 19 timeline segments.")
+    previous_end = 0.0
+    for index, segment in enumerate(segments):
+        if not isinstance(segment, dict):
+            raise MediaError("Edit plan contains an invalid timeline segment.")
+        try:
+            start, end = float(segment["start"]), float(segment["end"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise MediaError("Edit plan contains an invalid segment boundary.") from exc
+        if not math.isfinite(start) or not math.isfinite(end):
+            raise MediaError("Timeline boundaries must be finite numbers.")
+        if start < 0 or end <= start or end > duration + 0.02:
+            raise MediaError("Timeline segment boundaries are outside the edit duration.")
+        if index == 0 and abs(start) > 0.02:
+            raise MediaError("The timeline must start at zero.")
+        if index and abs(start - previous_end) > 0.02:
+            raise MediaError("Timeline segments must be ordered and contiguous.")
+        previous_end = end
+    if abs(previous_end - duration) > 0.15:
+        raise MediaError("The timeline does not cover the complete edit duration.")
+
+    transition = plan.get("transition", "cut")
+    if transition not in {"cut", "fade", "dissolve", "wipe", "slide"}:
+        raise MediaError("Unsupported timeline transition.")
+    effects = plan.get("effects", [])
+    allowed_effects = set(CREATOR_EFFECTS) | {
+        "subtle_punch_zoom", "zoom_out", "contrast", "vignette", "impact_flash",
+        "sharpen", "fade_in", "fade_out", "monochrome", "sepia", "soft_blur",
+        "warm_tone", "cool_tone", "mirror", "flip_vertical", "letterbox",
+        "green_screen_key", "blue_screen_key", "film_grain",
+    }
+    if not isinstance(effects, list) or any(not isinstance(item, str) or item not in allowed_effects for item in effects):
+        raise MediaError("Edit plan contains an unsupported effect.")
+    title = plan.get("title")
+    if title is not None and (not isinstance(title, str) or len(title) > 70):
+        raise MediaError("Edit title must be plain text of 70 characters or fewer.")
+
+    clean = dict(plan)
+    clean["duration"] = round(duration, 3)
+    clean["transition"] = transition
+    clean["effects"] = list(dict.fromkeys(effects))
+    clean["segments"] = [
+        {"start": round(float(item["start"]), 3), "end": round(float(item["end"]), 3)}
+        for item in segments
+    ]
+    return clean

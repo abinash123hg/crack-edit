@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .core.audio import analyze_beats
 from .core.media import AUDIO_EXTS, MAX_UPLOAD_BYTES, MediaError, check_video, join_video_clips, probe, validate_upload
-from .core.planner import build_plan
+from .core.planner import build_plan, validate_edit_plan
 from .core.render import render_video
 from .core.pro_pipeline import burn_subtitles, mix_audio_tracks, quality_check, transcribe_to_srt
 from .hardware_profile import detect_profile
@@ -195,13 +195,15 @@ async def render(
         if plan:
             try:
                 edit_plan = json.loads(plan)
-                if not isinstance(edit_plan, dict) or float(edit_plan.get("duration", 0)) > 60:
-                    raise ValueError("Invalid duration")
+                if not isinstance(edit_plan, dict):
+                    raise ValueError("The edit plan must be an object.")
+                edit_plan = validate_edit_plan(edit_plan, float(info["duration"]))
             except (json.JSONDecodeError, ValueError, TypeError) as exc:
                 raise MediaError("Invalid edit plan. Analyse again before rendering.") from exc
         else:
             style_prompt = prompt or ("phonk beat sync, fast, camera punch, impact flash, sharpen, fade out" if source_report["clip_count"] > 1 else "")
             edit_plan = build_plan(info["duration"], style_prompt, beat_report["beats"])
+            edit_plan = validate_edit_plan(edit_plan, float(info["duration"]))
         force = None if performance_mode in ("", "auto") else performance_mode
         output = folder / "crack-edit-export.mp4"
         used_profile = render_video(source, None, output, edit_plan, force)

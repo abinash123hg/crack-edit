@@ -169,6 +169,11 @@ def burn_subtitles(video_path: Path, srt_path: Path) -> None:
         temp.unlink(missing_ok=True)
 
 
+def is_valid_vertical_resolution(width: int, height: int) -> bool:
+    """Accept the supported 480p, 720p and 1080p portrait export profiles."""
+    return width >= 360 and height >= 640
+
+
 def quality_check(video_path: Path, expected_duration: float | None = None) -> dict[str, Any]:
     info = probe(video_path)
     streams = info["streams"]
@@ -183,7 +188,7 @@ def quality_check(video_path: Path, expected_duration: float | None = None) -> d
         "duration_valid": duration > 0 and (
             expected_duration is None or abs(duration - expected_duration) <= max(1.0, expected_duration * 0.08)
         ),
-        "resolution_valid": int(video.get("width") or 0) >= 640 and int(video.get("height") or 0) >= 360,
+        "resolution_valid": is_valid_vertical_resolution(int(video.get("width") or 0), int(video.get("height") or 0)),
     }
     return {
         "status": "PASS" if all(checks.values()) else "WARN",
