@@ -1,6 +1,7 @@
 @echo off
 REM ============================================================
-REM  GHXZ Crisp Export – Windows
+REM  GHXZ Crisp Export – Windows (Instagram Viral Proof)
+REM  1080x1920 · 60fps CFR · libx264 high · CRF 15 · slow
 REM  Drag & drop an exported .mp4 or .mov onto this .bat file
 REM ============================================================
 
@@ -13,20 +14,21 @@ if "%~1"=="" (
 )
 
 set "INPUT=%~1"
-set "OUTPUT=%~dpn1_CRISP.mp4"
+set "OUTPUT=%~dpn1_IG_VIRAL_60FPS.mp4"
 
 echo.
 echo  Input : %INPUT%
 echo  Output: %OUTPUT%
 echo.
-echo  Applying unsharp + contrast/sat + high-bitrate x264...
+echo  Applying Instagram-proof settings (1080x1920 60fps CRF15)...
 echo.
 
 ffmpeg -y -i "%INPUT%" ^
-  -vf "unsharp=luma_msize_x=5:luma_msize_y=5:luma_amount=0.8,eq=contrast=1.06:saturation=1.08" ^
-  -c:v libx264 -crf 16 -preset slow -pix_fmt yuv420p ^
-  -c:a aac -b:a 192k ^
+  -vf "scale=1080:1920:flags=lanczos,cas=0.5,fps=60" ^
+  -c:v libx264 -preset slow -crf 15 ^
+  -profile:v high -level 4.2 -pix_fmt yuv420p ^
   -movflags +faststart ^
+  -c:a aac -b:a 320k -ar 48000 ^
   "%OUTPUT%"
 
 if errorlevel 1 (
@@ -37,6 +39,6 @@ if errorlevel 1 (
 )
 
 echo.
-echo  Done → %OUTPUT%
+echo  Export Complete: %OUTPUT%
 echo.
 pause

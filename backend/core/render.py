@@ -1,10 +1,21 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from .media import MediaError, probe, require_binary, run
 from ..hardware_profile import detect_profile
+
+# Optional imports for the new viral helpers (never break existing path)
+try:
+    from .speed_ramp import generate_bezier_speed_ramp_filter
+except ImportError:
+    generate_bezier_speed_ramp_filter = None  # type: ignore
+
+try:
+    from .camera_fx import build_ae_camera_rig_filter
+except ImportError:
+    build_ae_camera_rig_filter = None  # type: ignore
 
 
 def _escape_drawtext(value: str) -> str:
@@ -183,3 +194,56 @@ def render_video(video: Path, audio: Path | None, output: Path, plan: dict[str, 
     if not output.exists() or output.stat().st_size == 0:
         raise MediaError("FFmpeg finished without producing an output file.")
     return profile
+
+
+# ---------------------------------------------------------------------------
+# NEW: Master Viral Filtergraph (additive helper – does not replace render_video)
+# ---------------------------------------------------------------------------
+
+def build_master_viral_filtergraph(
+    beat_times: Sequence[float] | None = None,
+    watermark_text: str = "EMERALD PULSE",
+    zoom_mode: str = "pulse_in_out",
+    font_path: str = "/Windows/Fonts/arialbd.ttf",
+) -> str:
+    """
+    Unified FFmpeg filtergraph that chains:
+    - Bezier speed ramp + optical flow
+    - AE Null Camera Rig (zoom + bass shake)
+    - Beat-synced RGB split + Contrast Adaptive Sharpening
+    - Luxury Red & Green Studio Watermark
+    - Subtle vignette + Instagram 1080x1920 lock
+
+    Use this when you want the full "viral reel" look in one pass.
+    """
+    beat_times = list(beat_times or [])
+    safe_wm = watermark_text.replace(":", "\\:").replace("'", "\\'")
+
+    ramp_f = "null"
+    if generate_bezier_speed_ramp_filter is not None:
+        ramp_f = generate_bezier_speed_ramp_filter(beat_times)
+
+    cam_f = "null"
+    if build_ae_camera_rig_filter is not None:
+        cam_f = build_ae_camera_rig_filter(beat_times, zoom_mode=zoom_mode)
+
+    beat_rgb_cond = (
+        "+".join(f"between(t,{b:.3f},{b + 0.12:.3f})" for b in beat_times)
+        if beat_times else "0"
+    )
+
+    chain = [
+        # 1. Bezier Speed Ramp + Optical Flow
+        f"[0:v]{ramp_f}[v_ramp]",
+        # 2. AE Null Camera Zoom & Bass Shake
+        f"[v_ramp]{cam_f}[v_cam]",
+        # 3. Beat-Synced RGB Split + Contrast Adaptive Sharpening
+        f"[v_cam]rgbashift=rh=-5:gh=5:enable='{beat_rgb_cond}',cas=0.55[v_fx]",
+        # 4. Luxury Red & Green Studio Watermark (Bottom Right)
+        f"[v_fx]drawtext=fontfile='{font_path}':text='{safe_wm}':fontcolor=0xFF143C@0.8:fontsize=h*0.026:x=w-tw-(w*0.05)-3:y=h-th-(h*0.05)[v_wmr]",
+        f"[v_wmr]drawtext=fontfile='{font_path}':text='{safe_wm}':fontcolor=0x00FF85@0.8:fontsize=h*0.026:x=w-tw-(w*0.05)+3:y=h-th-(h*0.05)[v_wmg]",
+        f"[v_wmg]drawtext=fontfile='{font_path}':text='{safe_wm}':fontcolor=white@0.92:fontsize=h*0.026:x=w-tw-(w*0.05):y=h-th-(h*0.05)[v_wm]",
+        # 5. Subtle Vignette & Instagram 1080x1920 Lock
+        "[v_wm]vignette=PI/5,scale=1080:1920:flags=lanczos,fps=60[outv]",
+    ]
+    return ";".join(chain)
