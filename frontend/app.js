@@ -19,6 +19,7 @@ $("voiceover").addEventListener("change", (event) => {
   $("voiceoverName").textContent = event.target.files[0]?.name || "Choose voiceover";
 });
 $("prompt").addEventListener("input", () => { latestPlan = null; latestJobId = null; });
+$("perfMode").addEventListener("change", () => { latestPlan = null; latestJobId = null; });
 document.querySelectorAll("[data-prompt]").forEach((button) =>
   button.addEventListener("click", () => { $("prompt").value = button.dataset.prompt; latestPlan = null; latestJobId = null; })
 );
@@ -43,6 +44,7 @@ function editKey() {
     cameraMode: $("cameraMode").value,
     videoText: $("videoText").value,
     textTemplate: $("textTemplate").value,
+    performanceMode: $("perfMode").value,
   });
 }
 function formData(reuseAnalysis = false) {
