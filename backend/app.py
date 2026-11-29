@@ -11,11 +11,12 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from .core.audio import analyze_beats
-from .core.media import AUDIO_EXTS, MAX_UPLOAD_BYTES, MediaError, check_video, join_video_clips, probe, validate_upload
+from .core.media import AUDIO_EXTS, MAX_UPLOAD_BYTES, MediaError, check_video, join_video_clips, probe, require_binary, run, validate_upload
 from .core.planner import build_plan, validate_edit_plan
 from .core.render import render_video
 from .core.speed_ramp import apply_speed_ramp
 from .core.pro_pipeline import burn_subtitles, mix_audio_tracks, quality_check, transcribe_to_srt
+from .core.text_templates import build_text_filtergraph, list_templates
 from .hardware_profile import detect_profile
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -25,7 +26,7 @@ WORK.mkdir(exist_ok=True)
 MAX_JOBS = 10
 JOB_MAX_AGE_SECONDS = 30 * 60
 
-app = FastAPI(title="CRACK EDIT", version="0.8.0", description="Local CPU-only multi-clip short video editor with studio viral FX.")
+app = FastAPI(title="CRACK EDIT", version="0.9.0", description="Local CPU-only multi-clip short video editor with studio viral FX & 3D typography.")
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
 
 
@@ -55,10 +56,11 @@ def home():
 def health():
     profile = detect_profile()
     return {
-        "status": "ok", "version": "0.8.0", "max_video_seconds": 60,
+        "status": "ok", "version": "0.9.0", "max_video_seconds": 60,
         "local_only": True, "cpu_only": True, "detected_mode": profile["mode"],
         "ram_gb": profile["ram_gb"], "cores": profile["cores"],
-        "studio_fx": ["watermark", "text_behind", "camera_rig", "bezier_ramp"],
+        "studio_fx": ["watermark", "text_behind", "camera_rig", "bezier_ramp", "text_templates"],
+        "text_templates": list_templates(),
     }
 
 
@@ -144,6 +146,50 @@ async def build_source(
     return first_path, audio_path, None, beat_report, {"clip_count": 1, "duration": info["duration"], "beat_synced": False}
 
 
+def _apply_text_template(
+    video_path: Path,
+    text: str,
+    template_id: str,
+    placement: str,
+    beat_times: list[float],
+    sync_to_beats: bool,
+    duration: float,
+    profile: dict,
+) -> dict:
+    """Apply a studio text template via FFmpeg multi-layer drawtext."""
+    if not text.strip():
+        return {"enabled": False}
+    require_binary("ffmpeg")
+    graph = build_text_filtergraph(
+        text=text.strip(),
+        template_id=template_id,
+        placement=placement,
+        beat_times=beat_times,
+        sync_to_beats=sync_to_beats,
+        duration=duration,
+    )
+    # graph is like [0:v]drawtext=...[vtext]  → map [vtext]
+    temp = video_path.with_name(video_path.stem + ".text-tmp.mp4")
+    cmd = [
+        "ffmpeg", "-y", "-v", "error", "-i", str(video_path),
+        "-filter_complex", graph,
+        "-map", "[vtext]", "-map", "0:a?",
+        "-c:v", "libx264", "-preset", profile.get("preset", "veryfast"),
+        "-crf", str(profile.get("crf", 20)), "-pix_fmt", "yuv420p",
+        "-c:a", "copy", "-movflags", "+faststart", str(temp),
+    ]
+    try:
+        run(cmd, timeout=600)
+        if temp.exists() and temp.stat().st_size > 0:
+            temp.replace(video_path)
+            return {"enabled": True, "template": template_id, "placement": placement, "text": text[:80]}
+        return {"enabled": False, "error": "text render produced empty file"}
+    except Exception as exc:
+        return {"enabled": False, "error": str(exc)}
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 @app.post("/api/analyze")
 async def analyze(
     video: UploadFile | None = File(None),
@@ -191,7 +237,7 @@ async def render(
     voiceover: UploadFile | None = File(None),
     captions: bool = Form(False),
     caption_language: str = Form("auto"),
-    # Studio Viral FX (new)
+    # Studio Viral FX
     watermark_brand: str = Form("EMERALD PULSE"),
     watermark_style: str = Form("chroma_red_green"),
     camera_mode: str = Form("pulse_in_out"),
@@ -199,6 +245,11 @@ async def render(
     enable_text_behind: bool = Form(False),
     enable_neon_outline: bool = Form(True),
     behind_text: str = Form("UNSTOPPABLE"),
+    # Video Text & 3D Typography
+    video_text: str = Form(""),
+    text_template: str = Form("royal_gold"),
+    text_placement: str = Form("center_3d"),
+    sync_text_to_beats: bool = Form(True),
 ):
     _cleanup_old_jobs()
     folder = WORK / uuid.uuid4().hex
@@ -222,7 +273,6 @@ async def render(
             edit_plan = build_plan(info["duration"], style_prompt, beat_report["beats"])
             edit_plan = validate_edit_plan(edit_plan, float(info["duration"]))
 
-        # Attach studio options into the plan so downstream helpers can read them
         edit_plan["studio"] = {
             "watermark_brand": watermark_brand[:40],
             "watermark_style": watermark_style,
@@ -232,12 +282,18 @@ async def render(
             "enable_neon_outline": enable_neon_outline,
             "behind_text": behind_text[:32],
         }
+        edit_plan["text_template"] = {
+            "text": video_text[:200],
+            "template": text_template,
+            "placement": text_placement,
+            "sync_to_beats": sync_text_to_beats,
+        }
 
         force = None if performance_mode in ("", "auto") else performance_mode
         output = folder / "crack-edit-export.mp4"
         used_profile = render_video(source, None, output, edit_plan, force)
 
-        # Optional: AI Text Behind Subject (requires mediapipe)
+        # Optional: AI Text Behind Subject (legacy path)
         text_behind_report = None
         if enable_text_behind:
             try:
@@ -252,6 +308,20 @@ async def render(
                     behind_out.replace(output)
             except Exception as exc:
                 text_behind_report = {"enabled": False, "error": str(exc)}
+
+        # Studio Text Template overlay
+        text_report = None
+        if video_text.strip():
+            text_report = _apply_text_template(
+                output,
+                text=video_text,
+                template_id=text_template,
+                placement=text_placement,
+                beat_times=beat_report.get("beats") or [],
+                sync_to_beats=sync_text_to_beats,
+                duration=float(info["duration"]),
+                profile=used_profile,
+            )
 
         speed_ramp_report = apply_speed_ramp(output, edit_plan.get("speed_ramp"), used_profile)
         audio_report = mix_audio_tracks(output, source, voiceover_path, audio_path)
@@ -278,6 +348,7 @@ async def render(
                 **edit_plan["studio"],
                 "text_behind": text_behind_report,
             },
+            "text_template": text_report,
         }
     except (MediaError, OSError) as exc:
         shutil.rmtree(folder, ignore_errors=True)
