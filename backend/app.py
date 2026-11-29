@@ -11,7 +11,10 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from .core.audio import analyze_beats
-from .core.media import AUDIO_EXTS, MAX_UPLOAD_BYTES, MediaError, check_video, join_video_clips, probe, require_binary, run, validate_upload
+from .core.media import (
+    AUDIO_EXTS, MAX_CLIPS, MAX_COMBINED_SECONDS, MAX_UPLOAD_BYTES, MIN_CLIPS,
+    MediaError, check_video, join_video_clips, probe, require_binary, run, validate_upload,
+)
 from .core.planner import build_plan, validate_edit_plan
 from .core.render import render_video
 from .core.speed_ramp import apply_speed_ramp
@@ -26,7 +29,7 @@ WORK.mkdir(exist_ok=True)
 MAX_JOBS = 10
 JOB_MAX_AGE_SECONDS = 30 * 60
 
-app = FastAPI(title="CRACK EDIT", version="0.9.1", description="Local CPU-only multi-clip short video editor with studio viral FX & 3D typography.")
+app = FastAPI(title="CRACK EDIT", version="0.9.2", description="Local CPU-only multi-clip short video editor with studio viral FX & 3D typography.")
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
 
 
@@ -56,7 +59,9 @@ def home():
 def health():
     profile = detect_profile()
     return {
-        "status": "ok", "version": "0.9.1", "max_video_seconds": 60,
+        "status": "ok", "version": "0.9.2", "max_video_seconds": 72,
+        "min_clips": MIN_CLIPS, "max_clips": MAX_CLIPS,
+        "max_combined_seconds": MAX_COMBINED_SECONDS,
         "local_only": True, "cpu_only": True, "detected_mode": profile["mode"],
         "ram_gb": profile["ram_gb"], "cores": profile["cores"],
         "studio_fx": ["watermark", "text_behind", "camera_rig", "bezier_ramp", "text_templates", "per_word_kinetic"],
@@ -97,8 +102,8 @@ async def prepare_inputs(
     if selected:
         if video and video.filename:
             raise MediaError("Choose either one source video or multiple raw clips, not both.")
-        if not 3 <= len(selected) <= 6:
-            raise MediaError("Select 3 to 6 raw clips for Quick Edit.")
+        if not MIN_CLIPS <= len(selected) <= MAX_CLIPS:
+            raise MediaError(f"Select {MIN_CLIPS} to {MAX_CLIPS} raw clips for Quick Edit.")
         paths = []
         total = 0.0
         for index, upload in enumerate(selected, start=1):
@@ -108,14 +113,14 @@ async def prepare_inputs(
                 raise MediaError(f"Clip {index} is {info['duration']:.1f}s. Each raw clip must be 6 seconds or shorter.")
             total += info["duration"]
             paths.append(path)
-        if total > 36:
-            raise MediaError("All clips together must be 36 seconds or shorter.")
+        if total > MAX_COMBINED_SECONDS:
+            raise MediaError(f"All clips together must be {int(MAX_COMBINED_SECONDS)} seconds or shorter.")
         return paths[0], paths, total
     if video and video.filename:
         path = await save_upload(video, folder, "video")
         info = check_video(path)
         return path, [], float(info["duration"])
-    raise MediaError("Choose 3 to 6 short clips first.")
+    raise MediaError(f"Choose {MIN_CLIPS} to {MAX_CLIPS} short clips first.")
 
 
 async def build_source(
@@ -129,10 +134,10 @@ async def build_source(
     audio_path = await save_upload(audio, folder, "audio") if audio and audio.filename else None
     beat_report = {"beats": [], "bpm": None, "confidence": 0.0}
     if audio_path:
-        beat_report = analyze_beats(audio_path, min(raw_duration, 60.0))
+        beat_report = analyze_beats(audio_path, min(raw_duration, 72.0))
     if clip_paths:
         if not audio_path:
-            raise MediaError("Add one phonk/music track to use the 3–6 clip Quick Edit workflow.")
+            raise MediaError("Add one phonk/music track to use the multi-clip Quick Edit workflow.")
         interval = (60.0 / beat_report["bpm"]) if beat_report.get("bpm") else None
         joined = folder / "joined-source.mp4"
         source_profile = detect_profile(None if performance_mode in (None, "", "auto") else performance_mode)
@@ -208,7 +213,7 @@ async def analyze(
         source, audio_path, _, beat_report, source_report = await build_source(video, clips, audio, folder)
         info = check_video(source)
         if audio_path:
-            beat_report = analyze_beats(audio_path, min(info["duration"], 60.0))
+            beat_report = analyze_beats(audio_path, min(info["duration"], 72.0))
         else:
             has_audio = any(s.get("codec_type") == "audio" for s in info["streams"])
             if has_audio:
@@ -275,7 +280,6 @@ async def render(
             edit_plan = build_plan(info["duration"], style_prompt, beat_report["beats"])
             edit_plan = validate_edit_plan(edit_plan, float(info["duration"]))
 
-        # Auto-enable text-behind when template/placement needs mask
         auto_mask = bool(video_text.strip()) and needs_subject_mask(text_template, text_placement)
         run_text_behind = enable_text_behind or auto_mask
         mask_text = (video_text.strip() or behind_text)[:32] if auto_mask else behind_text[:32]
@@ -316,8 +320,6 @@ async def render(
             except Exception as exc:
                 text_behind_report = {"enabled": False, "error": str(exc)}
 
-        # Overlay FFmpeg text template only when NOT using pure behind-subject mask path
-        # (mask path already drew the text). For other templates always apply.
         text_report = None
         if video_text.strip() and not auto_mask:
             text_report = _apply_text_template(

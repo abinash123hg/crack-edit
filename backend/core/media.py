@@ -7,8 +7,12 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-MAX_SECONDS = 60.0
+MAX_SECONDS = 72.0
 MAX_UPLOAD_BYTES = 250 * 1024 * 1024
+MAX_CLIPS = 12
+MIN_CLIPS = 3
+MAX_CLIP_SECONDS = 6.15
+MAX_COMBINED_SECONDS = 72.0
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
 
@@ -63,7 +67,7 @@ def validate_upload(filename: str, size: int, kind: str) -> None:
 def check_video(path: Path) -> dict[str, Any]:
     info = probe(path)
     if info["duration"] > MAX_SECONDS + 0.15:
-        raise MediaError("Video must be 60 seconds or shorter. Trim it and upload again.")
+        raise MediaError("Video must be 72 seconds or shorter. Trim it and upload again.")
     streams = info["streams"]
     if not any(s.get("codec_type") == "video" for s in streams):
         raise MediaError("The uploaded file does not contain a video stream.")
@@ -87,19 +91,19 @@ def join_video_clips(
     fps: int = 24,
 ) -> dict[str, Any]:
     """Join short clips into a normalized, silent, low-memory vertical source."""
-    if not 3 <= len(clips) <= 6:
-        raise MediaError("Quick Edit needs between 3 and 6 raw clips.")
+    if not MIN_CLIPS <= len(clips) <= MAX_CLIPS:
+        raise MediaError(f"Quick Edit needs between {MIN_CLIPS} and {MAX_CLIPS} raw clips.")
     require_binary("ffmpeg")
     infos = [check_video(path) for path in clips]
     durations = []
     for info in infos:
         duration = float(info["duration"])
-        if duration > 6.15:
+        if duration > MAX_CLIP_SECONDS:
             raise MediaError("Each raw clip must be 6 seconds or shorter.")
         durations.append(snap_duration_to_beat(duration, beat_interval))
     total = sum(durations)
-    if total > 36.0:
-        raise MediaError("The combined Quick Edit duration cannot exceed 36 seconds.")
+    if total > MAX_COMBINED_SECONDS:
+        raise MediaError(f"The combined Quick Edit duration cannot exceed {int(MAX_COMBINED_SECONDS)} seconds.")
 
     inputs: list[str] = []
     filters: list[str] = []

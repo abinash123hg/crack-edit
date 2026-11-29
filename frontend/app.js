@@ -1,5 +1,7 @@
 const $ = (id) => document.getElementById(id);
 let latestPlan = null;
+const MIN_CLIPS = 3;
+const MAX_CLIPS = 12;
 
 $("clips").addEventListener("change", (event) => {
   const files = [...event.target.files];
@@ -20,7 +22,6 @@ document.querySelectorAll("[data-prompt]").forEach((button) =>
   button.addEventListener("click", () => { $("prompt").value = button.dataset.prompt; latestPlan = null; })
 );
 
-// Brand preset → brand input sync
 $("wmPreset").addEventListener("change", () => {
   $("wmBrand").value = $("wmPreset").value;
 });
@@ -45,7 +46,9 @@ function editKey() {
 }
 function formData() {
   const clips = [...$("clips").files];
-  if (clips.length < 3 || clips.length > 6) throw new Error("Choose between 3 and 6 raw clips.");
+  if (clips.length < MIN_CLIPS || clips.length > MAX_CLIPS) {
+    throw new Error("Choose between " + MIN_CLIPS + " and " + MAX_CLIPS + " raw clips.");
+  }
   if (!$("audio").files[0]) throw new Error("Add one phonk or music track.");
   const data = new FormData();
   clips.forEach(file => data.append("clips", file, file.name));
@@ -56,7 +59,6 @@ function formData() {
   data.append("prompt", $("prompt").value);
   data.append("performance_mode", $("perfMode").value || "auto");
 
-  // Studio Viral FX
   data.append("watermark_brand", $("wmBrand").value || "EMERALD PULSE");
   data.append("watermark_style", $("wmStyle").value || "chroma_red_green");
   data.append("camera_mode", $("cameraMode").value || "pulse_in_out");
@@ -65,7 +67,6 @@ function formData() {
   data.append("enable_neon_outline", $("enableNeonOutline").checked ? "true" : "false");
   data.append("behind_text", $("behindText").value || "UNSTOPPABLE");
 
-  // Video Text & 3D Typography
   data.append("video_text", $("videoText").value || "");
   data.append("text_template", $("textTemplate").value || "royal_gold");
   data.append("text_placement", $("textPlacement").value || "center_3d");
