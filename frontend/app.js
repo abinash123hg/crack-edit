@@ -39,6 +39,8 @@ function editKey() {
     wmBrand: $("wmBrand").value,
     wmStyle: $("wmStyle").value,
     cameraMode: $("cameraMode").value,
+    videoText: $("videoText").value,
+    textTemplate: $("textTemplate").value,
   });
 }
 function formData() {
@@ -62,6 +64,12 @@ function formData() {
   data.append("enable_text_behind", $("enableTextBehind").checked ? "true" : "false");
   data.append("enable_neon_outline", $("enableNeonOutline").checked ? "true" : "false");
   data.append("behind_text", $("behindText").value || "UNSTOPPABLE");
+
+  // Video Text & 3D Typography
+  data.append("video_text", $("videoText").value || "");
+  data.append("text_template", $("textTemplate").value || "royal_gold");
+  data.append("text_placement", $("textPlacement").value || "center_3d");
+  data.append("sync_text_to_beats", $("syncTextToBeats").checked ? "true" : "false");
 
   return data;
 }
@@ -97,13 +105,13 @@ $("analyze").addEventListener("click", async () => {
 $("render").addEventListener("click", async () => {
   try {
     $("render").disabled = true; $("analyze").disabled = true;
-    setStatus("Rendering studio viral reel with CPU-only FFmpeg…");
+    setStatus("Rendering studio viral reel with text templates…");
     const data = formData();
     if (latestPlan) data.append("plan", JSON.stringify(latestPlan));
     const result = await request("/api/render", data);
     $("download").href = result.download_url;
     $("download").classList.remove("hidden");
-    $("plan").textContent = JSON.stringify({source: result.source, performance: result.performance, speed_ramp: result.speed_ramp, audio_mix: result.audio_mix, quality_check: result.quality_check, studio: result.studio, plan: result.plan}, null, 2);
+    $("plan").textContent = JSON.stringify({source: result.source, performance: result.performance, speed_ramp: result.speed_ramp, audio_mix: result.audio_mix, quality_check: result.quality_check, studio: result.studio, text: result.text_template, plan: result.plan}, null, 2);
     const qc = result.quality_check?.status || "QC unavailable";
     setStatus("Export ready · " + (result.size_bytes / 1024 / 1024).toFixed(1) +
       " MB · " + (result.performance?.label || "CPU") + " · QC " + qc, "ok");

@@ -9,13 +9,13 @@
 <body>
   <main class="shell">
     <header class="top">
-      <div class="brand"><span class="mark">CE</span><div><b>CRACK EDIT</b><small>STUDIO · 1080×1920 · 60FPS · v0.8.0</small></div></div>
+      <div class="brand"><span class="mark">CE</span><div><b>CRACK EDIT</b><small>STUDIO · 1080×1920 · 60FPS · v0.9.0</small></div></div>
       <span class="pill"><i></i> LOCAL ONLY</span>
     </header>
     <section class="hero">
       <p class="eyebrow">MULTI-CLIP VIRAL REEL ENGINE</p>
       <h1>Your clips.<br><em>Studio rhythm.</em></h1>
-      <p class="sub">3–6 raw clips + phonk track → beat-aware vertical edit with AI cutout, bezier speed ramps, AE camera rig & studio watermarks.</p>
+      <p class="sub">3–6 raw clips + phonk track → beat-aware vertical edit with AI cutout, bezier speed ramps, AE camera rig, studio watermarks & 3D typography templates.</p>
     </section>
     <section class="panel">
       <div class="section-head"><div><span class="num">01</span><h2>Your media</h2></div><span class="hint">3–6 CLIPS · ONE MUSIC TRACK</span></div>
@@ -91,9 +91,45 @@
         <label><input id="enableNeonOutline" type="checkbox" checked> Neon Subject Outline</label>
       </div>
       <label class="studio-field" style="margin-top:8px">
-        <span>Text Behind Subject</span>
+        <span>Text Behind Subject (legacy)</span>
         <input id="behindText" type="text" value="UNSTOPPABLE" placeholder="Text to place behind subject">
       </label>
+
+      <!-- VIDEO TEXT & 3D TYPOGRAPHY -->
+      <div class="section-head" style="margin-top:26px"><div><span class="num">04</span><h2>Video Text & 3D Typography</h2></div><span class="hint">ONE INPUT · 8 STUDIO TEMPLATES</span></div>
+
+      <label class="studio-field">
+        <span>Enter Text to Appear in Video</span>
+        <textarea id="videoText" maxlength="200" rows="3" placeholder="Type or paste your title / script here…&#10;Example: UNSTOPPABLE&#10;or multi-line captions"></textarea>
+      </label>
+
+      <div class="studio-grid" style="margin-top:12px">
+        <label class="studio-field">
+          <span>Text Template Style</span>
+          <select id="textTemplate">
+            <option value="royal_gold">Royal Gold & Sovereign 3D</option>
+            <option value="classic_cinema">Classic Cinema & Vintage Elegance</option>
+            <option value="3d_extrude_fly">3D Extruded Depth & Fly-Through</option>
+            <option value="behind_subject_3d">Behind-Subject Parallax Depth</option>
+            <option value="kinetic_viral_pop">Viral Kinetic Pop & Bounce</option>
+            <option value="cyber_decode">Cyber Decode & Typewriter</option>
+            <option value="luxury_glass">Luxury Glassmorphism Card</option>
+            <option value="saber_fire_text">Fire / Saber & Neon Outline</option>
+          </select>
+        </label>
+        <label class="studio-field">
+          <span>Text Placement</span>
+          <select id="textPlacement">
+            <option value="center_3d">Center 3D</option>
+            <option value="behind_subject">Behind Subject (AI Mask)</option>
+            <option value="lower_third_royal">Lower Third Royal</option>
+            <option value="top_header">Top Header</option>
+          </select>
+        </label>
+      </div>
+      <div class="studio-toggles">
+        <label><input id="syncTextToBeats" type="checkbox" checked> Sync Text Reveals to Audio Beats</label>
+      </div>
 
       <div class="section-head" style="margin-top:18px"><div><span class="num">CPU</span><h2>Performance</h2></div><span class="hint">3 GB RAM SAFE MODE</span></div>
       <select id="perfMode" class="perf-select">
@@ -110,11 +146,11 @@
       <p id="status" class="status" aria-live="polite">Ready · CPU-only · local processing.</p>
     </section>
     <section class="panel results">
-      <div class="section-head"><div><span class="num">04</span><h2>Generated edit</h2></div><span id="beatCount" class="hint">WAITING FOR CLIPS</span></div>
+      <div class="section-head"><div><span class="num">05</span><h2>Generated edit</h2></div><span id="beatCount" class="hint">WAITING FOR CLIPS</span></div>
       <pre id="plan">Your clip order, beat estimate and edit settings will appear here.</pre>
       <a id="download" class="download hidden" href="#">Download MP4 export ↗</a>
     </section>
-    <footer>CRACK EDIT · PRIVATE · CPU + FFMPEG · STUDIO VIRAL <span>v0.8.0</span></footer>
+    <footer>CRACK EDIT · PRIVATE · CPU + FFMPEG · STUDIO VIRAL + 3D TYPE <span>v0.9.0</span></footer>
   </main>
   <script src="/static/app.js"></script>
 </body>
