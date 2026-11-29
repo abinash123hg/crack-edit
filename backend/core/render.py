@@ -8,7 +8,17 @@ from ..hardware_profile import detect_profile
 
 
 def _escape_drawtext(value: str) -> str:
-    return value.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'").replace("%", "\\%").replace(",", "\\,")
+    safe = value.replace("\\r", " ").replace("\\n", " ")
+    return (
+        safe.replace("\\", "\\\\")
+        .replace(":", "\\:")
+        .replace("'", "\\'")
+        .replace("%", "\\%")
+        .replace(",", "\\,")
+        .replace(";", "\\;")
+        .replace("[", "\\[")
+        .replace("]", "\\]")
+    )
 
 
 def _draw(text: str, size: int = 34, color: str = "white", x: str = "(w-text_w)/2", y: str = "h*0.12", extra: str = "") -> str:

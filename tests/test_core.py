@@ -104,3 +104,9 @@ class ValidationTests(unittest.TestCase):
     def test_landscape_or_too_small_export_fails_resolution_check(self):
         self.assertFalse(is_valid_vertical_resolution(854, 480))
         self.assertFalse(is_valid_vertical_resolution(320, 568))
+
+    def test_plan_rejects_non_string_transition(self):
+        plan = build_plan(8, "cinematic", [])
+        plan["transition"] = []
+        with self.assertRaises(MediaError):
+            validate_edit_plan(plan, 8)

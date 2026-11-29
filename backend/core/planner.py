@@ -216,7 +216,7 @@ def validate_edit_plan(plan: dict[str, Any], source_duration: float) -> dict[str
         raise MediaError("The timeline does not cover the complete edit duration.")
 
     transition = plan.get("transition", "cut")
-    if transition not in {"cut", "fade", "dissolve", "wipe", "slide"}:
+    if not isinstance(transition, str) or transition not in {"cut", "fade", "dissolve", "wipe", "slide"}:
         raise MediaError("Unsupported timeline transition.")
     effects = plan.get("effects", [])
     allowed_effects = set(CREATOR_EFFECTS) | {
