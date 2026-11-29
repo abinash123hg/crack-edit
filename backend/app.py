@@ -120,6 +120,7 @@ async def build_source(
     clips: list[UploadFile] | None,
     audio: UploadFile | None,
     folder: Path,
+    performance_mode: str | None = None,
 ) -> tuple[Path, Path | None, Path | None, dict, dict]:
     first_path, clip_paths, raw_duration = await prepare_inputs(video, clips, folder)
     audio_path = await save_upload(audio, folder, "audio") if audio and audio.filename else None
@@ -131,7 +132,11 @@ async def build_source(
             raise MediaError("Add one phonk/music track to use the 3–6 clip Quick Edit workflow.")
         interval = (60.0 / beat_report["bpm"]) if beat_report.get("bpm") else None
         joined = folder / "joined-source.mp4"
-        join_report = join_video_clips(clip_paths, joined, interval)
+        source_profile = detect_profile(None if performance_mode in (None, "", "auto") else performance_mode)
+        join_report = join_video_clips(
+            clip_paths, joined, interval,
+            width=source_profile["width"], height=source_profile["height"], fps=source_profile["fps"],
+        )
         info = check_video(joined)
         return joined, audio_path, None, beat_report, {"clip_count": len(clip_paths), **join_report}
     info = check_video(first_path)
@@ -190,7 +195,9 @@ async def render(
     folder = WORK / uuid.uuid4().hex
     folder.mkdir(parents=True)
     try:
-        source, audio_path, _, beat_report, source_report = await build_source(video, clips, audio, folder)
+        source, audio_path, _, beat_report, source_report = await build_source(
+            video, clips, audio, folder, performance_mode
+        )
         info = check_video(source)
         voiceover_path = await save_upload(voiceover, folder, "voiceover") if voiceover and voiceover.filename else None
         if plan:
