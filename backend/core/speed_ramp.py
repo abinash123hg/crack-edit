@@ -51,11 +51,13 @@ def apply_speed_ramp(video_path: Path, ramp: dict[str, Any], profile: dict[str, 
     normalization = unscaled_duration / duration
     filters: list[str] = []
     labels: list[str] = []
+    source_labels = "".join(f"[src{index}]" for index in range(len(chunks)))
+    filters.append(f"[0:v]split={len(chunks)}{source_labels}")
     for index, (start, end, speed) in enumerate(chunks):
         label = f"r{index}"
         effective_speed = max(0.25, min(4.0, speed * normalization))
         filters.append(
-            f"[0:v]trim=start={start:.5f}:end={end:.5f},"
+            f"[src{index}]trim=start={start:.5f}:end={end:.5f},"
             f"setpts=(PTS-STARTPTS)/{effective_speed:.6f},fps={fps}[{label}]"
         )
         labels.append(f"[{label}]")
