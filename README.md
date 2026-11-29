@@ -27,6 +27,7 @@ The Quick Edit pipeline validates each clip, estimates the music BPM, trims clip
 - Optional Hindi/English captions using local Faster-Whisper (tiny model for lower memory use).
 - Beat analysis reports estimated BPM and confidence.
 - Prompt-selectable fade, dissolve, wipe and slide transitions.
+- Smooth keyframe speed ramping: eased 1× → 2.8× → 0.4× → 1× motion, rendered in short sections and normalized to preserve the edit duration. Select the **Smooth Speed Ramp** preset or mention “speed ramping” in the prompt.
 - Existing lightweight creator effects and Windows launcher remain available.
 
 ## Windows quick start
