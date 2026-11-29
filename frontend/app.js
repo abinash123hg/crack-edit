@@ -1,5 +1,6 @@
 const $ = (id) => document.getElementById(id);
-let latestPlan = null;
+let latestPlan = null; latestJobId = null;
+let latestJobId = null;
 const MIN_CLIPS = 3;
 const MAX_CLIPS = 12;
 
@@ -8,18 +9,18 @@ $("clips").addEventListener("change", (event) => {
   $("clipsName").textContent = files.length
     ? files.length + " clip(s): " + files.map(file => file.name).join(", ")
     : "Choose multiple clips";
-  latestPlan = null;
+  latestPlan = null; latestJobId = null;
 });
 $("audio").addEventListener("change", (event) => {
   $("audioName").textContent = event.target.files[0]?.name || "Choose your music";
-  latestPlan = null;
+  latestPlan = null; latestJobId = null;
 });
 $("voiceover").addEventListener("change", (event) => {
   $("voiceoverName").textContent = event.target.files[0]?.name || "Choose voiceover";
 });
-$("prompt").addEventListener("input", () => { latestPlan = null; });
+$("prompt").addEventListener("input", () => { latestPlan = null; latestJobId = null; });
 document.querySelectorAll("[data-prompt]").forEach((button) =>
-  button.addEventListener("click", () => { $("prompt").value = button.dataset.prompt; latestPlan = null; })
+  button.addEventListener("click", () => { $("prompt").value = button.dataset.prompt; latestPlan = null; latestJobId = null; })
 );
 
 $("wmPreset").addEventListener("change", () => {
@@ -44,15 +45,17 @@ function editKey() {
     textTemplate: $("textTemplate").value,
   });
 }
-function formData() {
+function formData(reuseAnalysis = false) {
   const clips = [...$("clips").files];
   if (clips.length < MIN_CLIPS || clips.length > MAX_CLIPS) {
     throw new Error("Choose between " + MIN_CLIPS + " and " + MAX_CLIPS + " raw clips.");
   }
   if (!$("audio").files[0]) throw new Error("Add one phonk or music track.");
   const data = new FormData();
-  clips.forEach(file => data.append("clips", file, file.name));
-  data.append("audio", $("audio").files[0]);
+  if (!reuseAnalysis) {
+    clips.forEach(file => data.append("clips", file, file.name));
+    data.append("audio", $("audio").files[0]);
+  }
   if ($("voiceover").files[0]) data.append("voiceover", $("voiceover").files[0]);
   data.append("captions", $("captions").checked ? "true" : "false");
   data.append("caption_language", $("captionLanguage").value);
@@ -92,6 +95,7 @@ $("analyze").addEventListener("click", async () => {
     const submittedKey = editKey();
     const result = await request("/api/analyze", formData());
     latestPlan = editKey() === submittedKey ? result.plan : null;
+    latestJobId = latestPlan ? result.job_id : null;
     $("plan").textContent = JSON.stringify({source: result.source, bpm: result.bpm_estimate, confidence: result.beat_confidence, plan: result.plan}, null, 2);
     $("beatCount").textContent = (result.source?.clip_count || 0) + " CLIPS · " +
       result.beat_markers.length + " BEATS" + (result.bpm_estimate ? " · ~" + result.bpm_estimate + " BPM" : "");
@@ -107,8 +111,9 @@ $("render").addEventListener("click", async () => {
   try {
     $("render").disabled = true; $("analyze").disabled = true;
     setStatus("Rendering studio viral reel with text templates…");
-    const data = formData();
+    const data = formData(Boolean(latestJobId));
     if (latestPlan) data.append("plan", JSON.stringify(latestPlan));
+    if (latestJobId) data.append("job_id", latestJobId);
     const result = await request("/api/render", data);
     $("download").href = result.download_url;
     $("download").classList.remove("hidden");
