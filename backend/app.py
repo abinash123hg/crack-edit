@@ -16,7 +16,7 @@ from .core.planner import build_plan, validate_edit_plan
 from .core.render import render_video
 from .core.speed_ramp import apply_speed_ramp
 from .core.pro_pipeline import burn_subtitles, mix_audio_tracks, quality_check, transcribe_to_srt
-from .core.text_templates import build_text_filtergraph, list_templates
+from .core.text_templates import build_text_filtergraph, list_templates, needs_subject_mask
 from .hardware_profile import detect_profile
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -26,7 +26,7 @@ WORK.mkdir(exist_ok=True)
 MAX_JOBS = 10
 JOB_MAX_AGE_SECONDS = 30 * 60
 
-app = FastAPI(title="CRACK EDIT", version="0.9.0", description="Local CPU-only multi-clip short video editor with studio viral FX & 3D typography.")
+app = FastAPI(title="CRACK EDIT", version="0.9.1", description="Local CPU-only multi-clip short video editor with studio viral FX & 3D typography.")
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
 
 
@@ -56,10 +56,10 @@ def home():
 def health():
     profile = detect_profile()
     return {
-        "status": "ok", "version": "0.9.0", "max_video_seconds": 60,
+        "status": "ok", "version": "0.9.1", "max_video_seconds": 60,
         "local_only": True, "cpu_only": True, "detected_mode": profile["mode"],
         "ram_gb": profile["ram_gb"], "cores": profile["cores"],
-        "studio_fx": ["watermark", "text_behind", "camera_rig", "bezier_ramp", "text_templates"],
+        "studio_fx": ["watermark", "text_behind", "camera_rig", "bezier_ramp", "text_templates", "per_word_kinetic"],
         "text_templates": list_templates(),
     }
 
@@ -156,7 +156,6 @@ def _apply_text_template(
     duration: float,
     profile: dict,
 ) -> dict:
-    """Apply a studio text template via FFmpeg multi-layer drawtext."""
     if not text.strip():
         return {"enabled": False}
     require_binary("ffmpeg")
@@ -168,7 +167,6 @@ def _apply_text_template(
         sync_to_beats=sync_to_beats,
         duration=duration,
     )
-    # graph is like [0:v]drawtext=...[vtext]  → map [vtext]
     temp = video_path.with_name(video_path.stem + ".text-tmp.mp4")
     cmd = [
         "ffmpeg", "-y", "-v", "error", "-i", str(video_path),
@@ -182,7 +180,13 @@ def _apply_text_template(
         run(cmd, timeout=600)
         if temp.exists() and temp.stat().st_size > 0:
             temp.replace(video_path)
-            return {"enabled": True, "template": template_id, "placement": placement, "text": text[:80]}
+            return {
+                "enabled": True,
+                "template": template_id,
+                "placement": placement,
+                "text": text[:80],
+                "per_word_kinetic": template_id in ("kinetic_viral_pop", "cyber_decode"),
+            }
         return {"enabled": False, "error": "text render produced empty file"}
     except Exception as exc:
         return {"enabled": False, "error": str(exc)}
@@ -237,7 +241,6 @@ async def render(
     voiceover: UploadFile | None = File(None),
     captions: bool = Form(False),
     caption_language: str = Form("auto"),
-    # Studio Viral FX
     watermark_brand: str = Form("EMERALD PULSE"),
     watermark_style: str = Form("chroma_red_green"),
     camera_mode: str = Form("pulse_in_out"),
@@ -245,7 +248,6 @@ async def render(
     enable_text_behind: bool = Form(False),
     enable_neon_outline: bool = Form(True),
     behind_text: str = Form("UNSTOPPABLE"),
-    # Video Text & 3D Typography
     video_text: str = Form(""),
     text_template: str = Form("royal_gold"),
     text_placement: str = Form("center_3d"),
@@ -273,14 +275,20 @@ async def render(
             edit_plan = build_plan(info["duration"], style_prompt, beat_report["beats"])
             edit_plan = validate_edit_plan(edit_plan, float(info["duration"]))
 
+        # Auto-enable text-behind when template/placement needs mask
+        auto_mask = bool(video_text.strip()) and needs_subject_mask(text_template, text_placement)
+        run_text_behind = enable_text_behind or auto_mask
+        mask_text = (video_text.strip() or behind_text)[:32] if auto_mask else behind_text[:32]
+
         edit_plan["studio"] = {
             "watermark_brand": watermark_brand[:40],
             "watermark_style": watermark_style,
             "camera_mode": camera_mode,
             "enable_bezier_ramp": enable_bezier_ramp,
-            "enable_text_behind": enable_text_behind,
+            "enable_text_behind": run_text_behind,
             "enable_neon_outline": enable_neon_outline,
-            "behind_text": behind_text[:32],
+            "behind_text": mask_text,
+            "auto_mask_from_template": auto_mask,
         }
         edit_plan["text_template"] = {
             "text": video_text[:200],
@@ -293,15 +301,14 @@ async def render(
         output = folder / "crack-edit-export.mp4"
         used_profile = render_video(source, None, output, edit_plan, force)
 
-        # Optional: AI Text Behind Subject (legacy path)
         text_behind_report = None
-        if enable_text_behind:
+        if run_text_behind:
             try:
                 from .core.masking import render_text_behind_subject
                 behind_out = folder / "text-behind.mp4"
                 text_behind_report = render_text_behind_subject(
                     output, behind_out,
-                    behind_text=behind_text[:32],
+                    behind_text=mask_text,
                     add_neon_outline=enable_neon_outline,
                 )
                 if behind_out.exists() and behind_out.stat().st_size > 0:
@@ -309,9 +316,10 @@ async def render(
             except Exception as exc:
                 text_behind_report = {"enabled": False, "error": str(exc)}
 
-        # Studio Text Template overlay
+        # Overlay FFmpeg text template only when NOT using pure behind-subject mask path
+        # (mask path already drew the text). For other templates always apply.
         text_report = None
-        if video_text.strip():
+        if video_text.strip() and not auto_mask:
             text_report = _apply_text_template(
                 output,
                 text=video_text,
@@ -322,6 +330,8 @@ async def render(
                 duration=float(info["duration"]),
                 profile=used_profile,
             )
+        elif video_text.strip() and auto_mask:
+            text_report = {"enabled": True, "via": "masking_text_behind", "template": text_template}
 
         speed_ramp_report = apply_speed_ramp(output, edit_plan.get("speed_ramp"), used_profile)
         audio_report = mix_audio_tracks(output, source, voiceover_path, audio_path)
@@ -344,10 +354,7 @@ async def render(
             "plan": edit_plan, "source": source_report, "performance": used_profile,
             "audio_mix": audio_report, "speed_ramp": speed_ramp_report,
             "captions": caption_report, "quality_check": qc_report,
-            "studio": {
-                **edit_plan["studio"],
-                "text_behind": text_behind_report,
-            },
+            "studio": {**edit_plan["studio"], "text_behind": text_behind_report},
             "text_template": text_report,
         }
     except (MediaError, OSError) as exc:
