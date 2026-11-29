@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-let latestPlan = null; latestJobId = null;
+let latestPlan = null;
 let latestJobId = null;
 const MIN_CLIPS = 3;
 const MAX_CLIPS = 12;
