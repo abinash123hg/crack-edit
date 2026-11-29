@@ -85,7 +85,7 @@ $("render").addEventListener("click", async () => {
     const result = await request("/api/render", data);
     $("download").href = result.download_url;
     $("download").classList.remove("hidden");
-    $("plan").textContent = JSON.stringify({source: result.source, performance: result.performance, audio_mix: result.audio_mix, quality_check: result.quality_check, plan: result.plan}, null, 2);
+    $("plan").textContent = JSON.stringify({source: result.source, performance: result.performance, speed_ramp: result.speed_ramp, audio_mix: result.audio_mix, quality_check: result.quality_check, plan: result.plan}, null, 2);
     const qc = result.quality_check?.status || "QC unavailable";
     setStatus("Export ready · " + (result.size_bytes / 1024 / 1024).toFixed(1) +
       " MB · " + (result.performance?.label || "CPU") + " · QC " + qc, "ok");
