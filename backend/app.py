@@ -205,12 +205,15 @@ async def analyze(
     clips: list[UploadFile] | None = File(None),
     audio: UploadFile | None = File(None),
     prompt: str = Form(""),
+    performance_mode: str = Form("auto"),
 ):
     _cleanup_old_jobs()
     folder = WORK / uuid.uuid4().hex
     folder.mkdir(parents=True)
     try:
-        source, audio_path, _, beat_report, source_report = await build_source(video, clips, audio, folder)
+        source, audio_path, _, beat_report, source_report = await build_source(
+            video, clips, audio, folder, performance_mode
+        )
         info = check_video(source)
         if audio_path:
             beat_report = analyze_beats(audio_path, min(info["duration"], 72.0))
