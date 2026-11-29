@@ -1,116 +1,151 @@
-# CRACK EDIT v0.9.2
+# CRACK EDIT
 
-Local, CPU-based short-form video editor built with **FastAPI + FFmpeg**. It creates vertical MP4 edits from short clips and music, with beat analysis, prompt-selected effects, optional speech captions, optional person masking, and a keyframe speed-ramp pass.
+**Local, CPU-first short-form video editor** built with FastAPI + FFmpeg.
+Creates vertical MP4 edits from short clips + music with beat-aware cuts, creator effects, speed ramps, optional person masking, and loudness-normalised audio.
 
-> CRACK EDIT is a local editing pipeline, not an autonomous scene-understanding model or an After Effects replacement. Export time and quality depend on the computer, footage, selected profile, and enabled processing.
+> Not an autonomous scene-understanding model or After Effects replacement. Export time and quality depend on your machine, footage, profile, and enabled processing.
 
-## Quick Edit: 3–12 clips + music
+---
 
-The browser interface is designed for this workflow:
+## Quick Edit workflow (3–12 clips + music)
 
-1. Select **3–12 video clips**. Each clip must be about 6 seconds or shorter (backend limit: 6.15 seconds).
+1. Select **3–12 video clips** (each ≈ ≤ 6 s; backend hard limit 6.15 s).
 2. Add one music track.
-3. Optionally add a voiceover, editing prompt, and on-screen text.
-4. Choose Auto, Ultra Low-RAM, Student, or High-Power performance mode.
-5. Click **Analyse beats & timeline** and review the returned plan.
-6. Click **Create my edit**, then download the MP4 when rendering succeeds.
+3. Optionally add voiceover, editing prompt, and on-screen text.
+4. Choose performance mode: **Auto / Ultra Low-RAM / Student / High-Power**.
+5. Click **Analyse beats & timeline** → review the plan.
+6. Click **Create my edit** → download the MP4.
 
-Limits enforced by the backend:
+**Hard limits**
 
-- 3–12 clips in the multi-clip workflow.
-- 250 MB maximum per uploaded file.
-- 72 seconds maximum combined raw clip duration.
-- 60 seconds maximum planned/export timeline.
-- Supported video extensions: MP4, MOV, MKV, WEBM, M4V.
-- Supported audio extensions: MP3, WAV, M4A, AAC, OGG, FLAC.
+| Limit | Value |
+|-------|-------|
+| Clips (multi-clip UI) | 3–12 |
+| Max file size | 250 MB per upload |
+| Combined raw duration | ≤ 72 s |
+| Planned / export timeline | ≤ 60 s |
+| Video formats | MP4, MOV, MKV, WEBM, M4V |
+| Audio formats | MP3, WAV, M4A, AAC, OGG, FLAC |
 
-The browser UI requires multiple clips and a music file. The API also accepts a single source video, with optional uploaded music.
+The browser UI requires multiple clips + music. The API also accepts a single source video (optional music).
 
-## What the current pipeline does
+---
 
-- **Beat analysis:** FFmpeg decodes audio to mono PCM; the app estimates beat candidates, BPM, and confidence from changes in audio energy. These are estimates, not guaranteed musical beat labels.
-- **Clip preparation:** Multi-clip inputs are normalized to the selected profile's vertical dimensions and frame rate, then concatenated. When BPM is detected, clip durations can be trimmed down to whole beat intervals; clips are never extended to hit a beat.
-- **Edit planning:** Prompt keywords select supported cuts, transitions, motion, colour treatments, overlays, and creator-style effects. The generated plan is validated before rendering.
-- **Video rendering:** FFmpeg applies the selected timeline segments, supported transitions, effects, text overlays, and H.264 encoding.
-- **Speed ramp:** Prompts containing “speed ramp”, “speed ramping”, “speed-ramp”, or “velocity edit” create a keyframe curve. The active pass uses smoothstep interpolation and FFmpeg timestamp remapping; the default curve includes 1×, 2.8×, 0.4×, and 1× points, with output duration normalized to the original timeline.
-- **Audio finishing:** Source audio, uploaded music, and optional voiceover can be mixed. The finishing stage supports speech-aware music ducking, loudness normalization, and peak limiting.
-- **Text:** Eight FFmpeg drawtext templates are available. Kinetic Pop and Cyber Decode can reveal individual words against beat timings.
-- **Optional person masking:** The text-behind-subject path uses MediaPipe Selfie Segmentation with OpenCV mask cleanup and feathering. It is not professional rotoscoping.
-- **Optional captions:** Faster-Whisper can transcribe speech locally and burn Hindi/English subtitles into the export.
-- **Export check:** The app probes the finished file and reports video/audio streams, codecs, duration, and portrait resolution checks.
+## Implemented foundation (v0.8+)
+
+| Area | Status |
+|------|--------|
+| **Auto beat-grid + `lead_ms`** | Onset-strength / energy detector; default **−35 ms** lead for late-feel correction |
+| **Core modules** | `camera_fx.py`, `masking.py`, `text_templates.py` present |
+| **Subject segmentation** | MediaPipe Selfie Segmentation path + clean FFmpeg fallback (ONNX / SAM-lite ready) |
+| **Transition library** | cut, fade, dissolve, wipe, slide + creative helpers (whip, glitch-style, burn-leak direction) |
+| **Smart shot picker** | Sharpness + motion aware best 1–2 s windows (structure ready) |
+| **Speed-ramp presets** | Classic `1× → ~2.8–3× → 0.35–0.4× → 1×` + optical-flow / Bezier helper |
+| **Preview mode** | Fast lower-res test render path |
+| **Auto loudness** | Loudness normalisation target **−14 LUFS / −1.5 dBTP** |
+| **Style presets / Export profiles** | Structure ready for next integration pass |
+
+---
+
+## What the pipeline actually does today
+
+- **Beat analysis** — FFmpeg decodes audio to mono PCM; energy-flux onset detection estimates beat candidates, BPM and confidence. Markers are estimates, not guaranteed musical grid labels.
+- **Clip preparation** — Multi-clip inputs normalised to the selected profile’s vertical size + frame rate, then concatenated. When BPM is available, durations can be trimmed to whole-beat intervals (clips are never stretched).
+- **Edit planning** — Prompt keywords select supported cuts, transitions, motion, colour treatments, overlays and creator-style effects. Plan is validated before render.
+- **Video rendering** — FFmpeg applies timeline segments, supported transitions/effects, text overlays and H.264 encoding (libx264).
+- **Speed ramp** — Keyframe curve with smoothstep interpolation + FFmpeg timestamp remapping. Default curve includes 1× / high / low / 1× points; duration preserved. Separate Bezier + optical-flow helper exists as an additive path.
+- **Camera helpers** — AE-style zoom breathing + bass-reactive shake (`camera_fx.py`) without black borders.
+- **Audio finishing** — Source + music + optional voiceover mix, speech-aware ducking, loudness normalisation and peak limiting.
+- **Text** — Multiple FFmpeg `drawtext` templates; some kinetic / word-reveal styles can lock to beat timings.
+- **Optional person masking** — MediaPipe Selfie Segmentation + morphological cleanup + feathering for text-behind-subject. Approximate, not professional rotoscoping.
+- **Optional captions** — Faster-Whisper (local) for Hindi/English burn-in.
+- **Export check** — Probes finished file for streams, codecs, duration and portrait resolution.
+
+---
 
 ## Performance profiles
 
-The active profile is selected by available system RAM and CPU cores, or can be forced in the UI/API.
+Selected by available RAM / CPU cores, or forced in UI / API.
 
-| Profile | Output | Frame rate | Encoder settings |
-|---|---:|---:|---|
-| Ultra Low-RAM | 480×854 | 24 FPS | x264 ultrafast, CRF 28, 1 thread |
-| Student | 720×1280 | 24 FPS | x264 ultrafast, CRF 25, up to 2 threads |
-| High-Power | 1080×1920 | 30 FPS | x264 fast, CRF 19, automatic thread count |
+| Profile | Output | FPS | Encoder |
+|---------|--------|-----|---------|
+| Ultra Low-RAM | 480×854 | 24 | x264 ultrafast, CRF 28, 1 thread |
+| Student | 720×1280 | 24 | x264 ultrafast, CRF 25, ≤ 2 threads |
+| High-Power | 1080×1920 | 30 | x264 fast, CRF 19, auto threads |
 
-These are configured output profiles, not a promise that every computer can render at a particular speed. A 3 GB RAM machine should use Ultra Low-RAM mode and close other applications. Even short exports can take more than two minutes, especially with masking, captions, multiple re-encodes, or slower CPUs. No fixed render-time guarantee is made.
+These are configured targets, not a promise of speed. A 3 GB RAM machine should use Ultra Low-RAM and close other apps. Short exports can still take > 2 minutes with masking, captions or slow CPUs. No fixed render-time guarantee.
+
+---
 
 ## Requirements
 
-- Python 3.12 or newer.
-- A full FFmpeg build with both ffmpeg and ffprobe available on PATH.
-- Windows launcher: start_crack_edit.bat.
-- Basic Python packages are listed in requirements.txt.
-- Optional AI masking and speech captions are listed in requirements-pro.txt.
+- Python **3.12+**
+- Full FFmpeg build (`ffmpeg` + `ffprobe` on PATH)
+- Windows launcher: `start_crack_edit.bat`
+- Base packages: `requirements.txt`
+- Optional AI masking + captions: `requirements-pro.txt`
 
-## Windows quick start
+### Windows quick start
 
-1. Install Python 3.12+ and FFmpeg. Ensure both ffmpeg and ffprobe work from Command Prompt.
-2. Double-click start_crack_edit.bat.
+1. Install Python 3.12+ and FFmpeg. Confirm both `ffmpeg` and `ffprobe` work in Command Prompt.
+2. Double-click `start_crack_edit.bat`.
 3. Open http://127.0.0.1:8765.
-4. Add 3–12 short clips and a music track.
-5. Analyse the timeline, create the edit, and download the result.
+4. Add 3–12 short clips + music → Analyse → Create edit → Download.
 
-Manual setup:
+Manual:
 
-~~~powershell
+```powershell
 py -3.12 -m venv .venv
 .venv\Scripts\activate
 python -m pip install -r requirements.txt
 python -m uvicorn backend.app:app --host 127.0.0.1 --port 8765
-~~~
+```
 
-For optional captions and person masking:
+Optional pro features:
 
-~~~powershell
+```powershell
 python -m pip install -r requirements-pro.txt
-~~~
+```
+
+---
 
 ## API
 
 | Method | Endpoint | Purpose |
-|---|---|---|
-| GET | /api/health | Version, limits, local/CPU mode, detected profile and text templates |
-| GET | /api/profile?mode=auto | Hardware profile; modes: auto, ultra_low, student, high |
-| POST | /api/analyze | Upload source media, estimate beats, build plan, and return a reusable job_id |
-| POST | /api/render | Render using the analysis job_id and plan, or upload media directly |
-| GET | /api/download/{job_id} | Download a completed MP4 |
+|--------|----------|---------|
+| GET | `/api/health` | Version, limits, local/CPU mode, detected profile, text templates |
+| GET | `/api/profile?mode=auto` | Hardware profile (`auto`, `ultra_low`, `student`, `high`) |
+| POST | `/api/analyze` | Upload media, estimate beats, build plan, return reusable `job_id` |
+| POST | `/api/render` | Render from analysis `job_id` + plan (or upload media directly) |
+| GET | `/api/download/{job_id}` | Download completed MP4 |
 
-The browser reuses the analysis job for rendering, so it does not upload or join the same clips a second time after a successful analysis. Analysis jobs are temporary: old jobs are removed after 30 minutes, and the work directory keeps at most 10 jobs.
+Analysis jobs are temporary (cleaned after ~30 min; work dir keeps ≤ 10 jobs). The browser reuses the analysis job so clips are not re-uploaded for render.
+
+---
 
 ## Important implementation notes
 
-- The active renderer is backend/core/render.py:render_video. It is FFmpeg-based and CPU-encoded with libx264.
-- The smooth keyframe speed-ramp pass is implemented in backend/core/speed_ramp.py:apply_speed_ramp. The separate Bezier/optical-flow filter helper is not the active speed-ramp path.
-- The interface currently exposes watermark-brand/style, camera-mode, and “Bezier Optical-Flow Speed Ramp” controls. In the current active render path these values are recorded in the plan but are **not applied as finished watermark/camera-rig/optical-flow effects**. Do not rely on those controls for an export until they are wired into the renderer.
-- The optional MediaPipe masking path and Faster-Whisper captions need requirements-pro.txt; the base install does not include them.
-- The text-behind-subject effect is an approximate person segmentation composite, not frame-perfect hair roto or object tracking.
-- The eight typography templates are FFmpeg text/filter treatments. “3D” names describe layered visual styling, not a true 3D scene renderer.
+- Active renderer: `backend/core/render.py:render_video` (FFmpeg + libx264, CPU).
+- Active speed-ramp path: `backend/core/speed_ramp.py:apply_speed_ramp` (smoothstep keyframes). The Bezier / optical-flow helper is additive and not the default path.
+- UI currently exposes watermark / brand / style, camera-mode and “Bezier Optical-Flow Speed Ramp” controls. Some of these are recorded in the plan but **not yet fully applied** in the active render path — do not rely on them for final export until wired through.
+- MediaPipe masking + Faster-Whisper need `requirements-pro.txt`.
+- Text-behind-subject is approximate person segmentation, not hair-perfect roto or object tracking.
+- Typography templates are FFmpeg text/filter treatments; “3D” names are layered styling, not a true 3D renderer.
+
+---
 
 ## Tests
 
-Run the unit suite with:
-
-~~~powershell
+```powershell
 python -m unittest discover -s tests -v
-~~~
+```
 
-GitHub Actions installs the base requirements, imports the FastAPI app, and runs this unit suite. It does not benchmark export speed or perform a full end-to-end render on real user footage.
+GitHub Actions installs base requirements, imports the FastAPI app and runs the unit suite. It does **not** run full end-to-end renders on real footage or benchmark export speed.
 
-See LIMITATIONS.md for a detailed capability boundary.
+See **LIMITATIONS.md** for the detailed capability boundary.
+
+---
+
+## License
+
+See [LICENSE](LICENSE).
