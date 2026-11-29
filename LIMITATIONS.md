@@ -1,61 +1,83 @@
-# CRACK EDIT — Capabilities & Limitations
+# CRACK EDIT v0.9.2 — Capabilities & Limitations
 
-Honest guide for users who only upload **3–6 raw clips + one phonk track** (+ optional text / watermark name).
+This document describes the implementation that is currently connected to the active FastAPI and FFmpeg render path. It distinguishes working features from helper code or UI controls that are not yet wired into the export.
 
----
+## Supported workflow
 
-## What works well automatically
+- Browser Quick Edit: 3–12 clips, each no longer than 6.15 seconds, plus one music track.
+- Combined raw clip duration: up to 72 seconds.
+- Planned/export timeline: up to 60 seconds.
+- Per-file upload limit: 250 MB.
+- API additionally supports a single source video.
+- Portrait export profiles: 480×854 at 24 FPS, 720×1280 at 24 FPS, or 1080×1920 at 30 FPS.
 
-| Feature | Quality |
-|---------|---------|
-| Beat detection + clip join near beats | Strong |
-| Auto edit plan (cuts, effects, transitions) | Strong |
-| Speed ramps (smoothstep + optional bezier/optical-flow helper) | Good |
-| Camera-style motion (pulse / zoom / whip) | Good |
-| Studio watermarks (red/green chroma styles) | Strong |
-| 8 text templates (gold, neon, glass, extrude, etc.) | Good |
-| **Per-word beat-synced kinetic / cyber text** | Improved |
-| AI text-behind-subject (MediaPipe) | Good on clear subjects |
-| Softer mask edges (morphology + temporal blend) | Improved |
-| Auto-mask when template/placement is “behind subject” | Yes |
-| Audio mix + optional captions | Strong |
-| Instagram-oriented export settings | Strong |
+## Features connected to the active pipeline
 
----
+| Feature | Current behavior |
+|---|---|
+| Beat analysis | Estimates beat markers, BPM and confidence from decoded audio energy. |
+| Beat-aware clip joins | Can trim clip endings down to whole beat intervals when BPM is estimated. |
+| Prompt-based edit plan | Selects supported effects, cuts and transitions from prompt keywords. |
+| Timeline transitions | Cut, fade, dissolve, wipe and slide transitions are implemented in FFmpeg. |
+| Creator overlays | Several lightweight text, line, card and graphic overlays are generated with FFmpeg filters. |
+| Camera-style motion | Prompt-selected zoom/punch/whip-style motion paths are available; the separate UI camera-mode selector is not connected. |
+| Keyframe speed ramp | Prompt-triggered smoothstep keyframes are applied by the active FFmpeg timestamp-remapping pass. |
+| Audio finishing | Supports source audio, uploaded music, optional voiceover, ducking, loudness normalization and limiting. |
+| Typography | Eight FFmpeg drawtext templates; Kinetic Pop and Cyber Decode support per-word timing. |
+| Person masking | Optional MediaPipe Selfie Segmentation + OpenCV compositing for text-behind-subject. |
+| Auto captions | Optional Faster-Whisper local transcription and subtitle burn-in. |
+| Export quality check | Reports stream presence, codecs, duration and portrait dimensions. |
 
-## What was improved (this update)
+## Controls and helper code not yet connected
 
-1. **Per-word kinetic / cyber text** — words timed to beat timestamps (or even pacing), not only one static line.
-2. **Mask edges** — morphological open/close, larger Gaussian feather, light frame-to-frame blend to reduce flicker.
-3. **Behind-subject path** — selecting `behind_subject_3d` template or `behind_subject` placement triggers AI mask when text is provided.
-4. **Clear docs** — this file states remaining hard limits.
+The current UI includes controls that can look more complete than the active renderer:
 
----
+- **Watermark brand and watermark style:** accepted and saved into the render plan, but the active render_video function does not draw this watermark.
+- **Camera rig mode selector:** accepted and saved into the render plan, but it does not select the separate camera-rig helper in the active render path. Prompt-selected motion effects are separate.
+- **Bezier Optical-Flow Speed Ramp checkbox:** its value is saved in the plan, but it does not activate the separate generate_bezier_speed_ramp_filter helper. The working speed-ramp path is the smoothstep keyframe pass triggered by the prompt.
+- **Master viral filtergraph helper:** build_master_viral_filtergraph is an additive helper and is not the function used by the active render_video route.
 
-## Remaining hard limitations (cannot be fully fixed in this stack)
+Do not describe these controls/helpers as completed export features until the active render route calls them and tests verify the result.
 
-| Limitation | Why |
-|------------|-----|
-| True Cinema 4D / real 3D extrusion + camera fly | FFmpeg has no 3D renderer; multi-layer “fake 3D” only |
-| Plugin looks (Saber, Deep Glow, Trapcode, Twitch) | Need After Effects + those plugins; panel has native fallbacks |
-| Broadcast-perfect hair/motion-blur masks | MediaPipe is real-time selfie quality, not rotoscope |
-| Frame-perfect creative storytelling cuts | Automation snaps to beats; taste-driven cuts still need a human |
-| Live AE-quality preview in browser | Offline CPU render only |
-| Platform re-encode (Instagram/TikTok) | We export high quality; apps still recompress |
-| Long-form / multi-scene narrative | Product is short 3–6 clip viral reels |
+## Optional dependencies
 
----
+The base requirements.txt installs FastAPI, Uvicorn and multipart upload support. The following features require the additional requirements-pro.txt install:
+
+- Faster-Whisper for local speech transcription/captions.
+- MediaPipe, OpenCV and NumPy for person masking/text-behind-subject.
+
+These optional packages can increase installation size, memory use and processing time. Captions and person masking are not enabled by the base install alone.
+
+## Quality boundaries
+
+- Beat detection is based on audio energy changes. It can miss beats, identify non-beat transients, or estimate an incorrect BPM.
+- Beat-snapped clip boundaries trim down; they do not create a frame-accurate music edit or analyse the visual content of each shot.
+- Smoothstep speed changes are rendered by FFmpeg. This is not native After Effects keyframe data, and the active pass does not use optical-flow interpolation.
+- MediaPipe Selfie Segmentation is a person-mask approximation. Hair, motion blur, occlusion, multiple people and fast movement can produce mask artifacts.
+- Typography called “3D” uses layered 2D FFmpeg drawing; it is not Cinema 4D, a 3D camera, or true geometry extrusion.
+- FFmpeg overlays and transitions are preset/filter-based. They do not reproduce paid After Effects plugins such as Saber, Deep Glow, Trapcode or Twitch.
+- Instagram/TikTok may recompress the exported file.
+- A successful quality-check report verifies technical properties; it does not judge visual quality or creative storytelling.
+
+## Performance limits
+
+- Ultra Low-RAM: 480×854, 24 FPS, x264 ultrafast, one thread.
+- Student: 720×1280, 24 FPS, x264 ultrafast, up to two threads.
+- High-Power: 1080×1920, 30 FPS, x264 fast.
+- The application is CPU-rendered. It does not currently select NVENC, AMF or Quick Sync in the active renderer.
+- There is no guaranteed two-minute export time. Masking, captions, speed ramps, text overlays, multiple encoding passes, input codec and CPU performance all affect duration.
+- On a 3 GB RAM machine, use Ultra Low-RAM mode, keep other applications closed, and expect longer processing.
 
 ## Recommended workflow
 
-1. Upload 3–6 clips + phonk → set watermark + text template → **Create my edit**.
-2. If you need true 3D, Saber, or per-character AE animators → open the export (or source) in After Effects and use **GHXZ Lightweight Toolkit** one-click tools.
-3. For final polish on a hero shot → manual mask/roto in AE still wins.
-
----
+1. Start with 3–12 short clips and one music track.
+2. Analyse the timeline and check the estimated BPM and beat confidence.
+3. Use a concise prompt for effects; add a speed-ramp phrase only when you want the keyframe speed pass.
+4. Add optional voiceover, captions or person masking only when needed.
+5. Render, inspect the quality-check report, and watch the complete MP4 before publishing.
 
 ## Bottom line
 
-The repo removes most repetitive work (beats, basic cuts, text, watermark, speed, camera motion, optional AI cutout).  
-It does **not** replace a motion designer for high-end commercial 3D type or perfect rotoscope.  
-Use it for fast viral drafts and AE for final craft when needed.
+CRACK EDIT can automate a useful first-pass short-form edit: media normalization, estimated beat-aware clip trimming, prompt-selected FFmpeg effects, keyframe speed changes, audio finishing, typography, optional captions and optional person masking.
+
+It is not a one-click replacement for a professional editor. Some visible controls and advanced helper functions still need integration into the active render route.
