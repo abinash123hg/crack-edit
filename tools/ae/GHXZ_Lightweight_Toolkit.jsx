@@ -92,6 +92,37 @@
                 addMasterLook();
             };
 
+            // ---- NEW STUDIO TOOLS (v2) ----
+            var studioGroup = pal.add("panel", undefined, "5. Studio Tools (Red/Green)");
+            studioGroup.orientation = "column";
+            studioGroup.alignChildren = ["fill", "top"];
+            studioGroup.margins = 10;
+
+            var brandRow = studioGroup.add("group");
+            brandRow.add("statictext", undefined, "Brand:");
+            var brandEdit = brandRow.add("edittext", undefined, "EMERALD PULSE");
+            brandEdit.preferredSize.width = 140;
+
+            var btnWatermark = studioGroup.add("button", undefined, "Red & Green Studio Watermark");
+            btnWatermark.onClick = function () {
+                createRedGreenWatermark(brandEdit.text);
+            };
+
+            var btnCameraRig = studioGroup.add("button", undefined, "Null Camera Rig (Zoom + Bass Shake)");
+            btnCameraRig.onClick = function () {
+                createNullCameraRig();
+            };
+
+            var btnDeepGlow = studioGroup.add("button", undefined, "Deep Glow Stack");
+            btnDeepGlow.onClick = function () {
+                createDeepGlowStack();
+            };
+
+            var btnSCurve = studioGroup.add("button", undefined, "S-Curve Time Remap");
+            btnSCurve.onClick = function () {
+                applySCurveTimeRemap();
+            };
+
             // ---- Footer ----
             var footer = pal.add("statictext", undefined, "Native only · Zero plugins · Low RAM");
             footer.graphics.font = ScriptUI.newFont("Arial", "REGULAR", 9);
@@ -426,6 +457,127 @@
         }
 
         app.endUndoGroup();
+    }
+
+    // =========================================================================
+    // 5. RED & GREEN STUDIO WATERMARK WITH BEAT PULSE
+    // =========================================================================
+    function createRedGreenWatermark(brandName) {
+        var comp = app.project.activeItem;
+        if (!comp || !(comp instanceof CompItem)) return alert("Select a composition first.");
+        app.beginUndoGroup("Add Studio Watermark");
+
+        var name = brandName || "EMERALD PULSE";
+        var pos = [comp.width * 0.93, comp.height * 0.93];
+
+        function makeLayer(title, color, offsetX, mode, top) {
+            var l = comp.layers.addText(name);
+            l.name = title;
+            var doc = l.property("Source Text").value;
+            doc.fontSize = Math.round(comp.height * 0.025);
+            doc.fillColor = color;
+            doc.font = "Arial-BoldMT";
+            doc.tracking = 110;
+            doc.justification = ParagraphJustification.RIGHT_JUSTIFY;
+            l.property("Source Text").setValue(doc);
+            l.position.setValue([pos[0] + offsetX, pos[1]]);
+            l.blendingMode = mode;
+            l.opacity.setValue(top ? 90 : 70);
+            l.motionBlur = true;
+            l.scale.expression = 'try{amp=thisComp.layer("Audio Amplitude").effect("Both Channels")("Slider");s=linear(amp,12,42,100,107);[s,s]}catch(e){[100,100]}';
+            return l;
+        }
+
+        var r = makeLayer("WM_Red", [1, 0.08, 0.24], -3.5, BlendingMode.SCREEN, false);
+        var g = makeLayer("WM_Green", [0, 1, 0.52], 3.5, BlendingMode.SCREEN, false);
+        var w = makeLayer("WM_White", [1, 1, 1], 0, BlendingMode.NORMAL, true);
+        r.parent = w;
+        g.parent = w;
+        comp.motionBlur = true;
+        app.endUndoGroup();
+        alert("Red & Green Studio Watermark added.");
+    }
+
+    // =========================================================================
+    // 6. AE NULL CAMERA RIG (SMOOTH ZOOM + BASS SHAKE)
+    // =========================================================================
+    function createNullCameraRig() {
+        var comp = app.project.activeItem;
+        if (!comp || !(comp instanceof CompItem)) return alert("Select a composition first.");
+        app.beginUndoGroup("Add Camera Rig");
+
+        var nullLayer = comp.layers.addNull();
+        nullLayer.name = "GHXZ_Camera_Rig";
+        for (var i = 1; i <= comp.numLayers; i++) {
+            var lyr = comp.layer(i);
+            if (lyr !== nullLayer && lyr.parent === null && lyr.name.indexOf("WM_") !== 0) {
+                lyr.parent = nullLayer;
+            }
+        }
+        nullLayer.scale.expression = 's = 105 + 5 * Math.cos(time * 2.1); [s, s];';
+        nullLayer.position.expression = 'try{amp=thisComp.layer("Audio Amplitude").effect("Both Channels")("Slider"); amp>26 ? wiggle(20,(amp-26)*1.6) : wiggle(1.2,4)}catch(e){wiggle(1.2,4)}';
+        app.endUndoGroup();
+        alert("Null Camera Rig created. All layers parented.");
+    }
+
+    // =========================================================================
+    // 7. DEEP GLOW STACK (Halation style)
+    // =========================================================================
+    function createDeepGlowStack() {
+        var comp = app.project.activeItem;
+        if (!comp || !(comp instanceof CompItem)) return alert("Select a composition first.");
+        app.beginUndoGroup("Deep Glow Stack");
+
+        var adj = comp.layers.addSolid([0, 0, 0], "DEEP_GLOW_STACK", comp.width, comp.height, 1);
+        adj.adjustmentLayer = true;
+        adj.moveToBeginning();
+        adj.label = 14;
+
+        try {
+            var glow1 = adj.effect.addProperty("ADBE Glow");
+            glow1.property("Glow Threshold").setValue(60);
+            glow1.property("Glow Radius").setValue(40);
+            glow1.property("Glow Intensity").setValue(1.4);
+        } catch (e) {}
+
+        try {
+            var glow2 = adj.effect.addProperty("ADBE Glow");
+            glow2.property("Glow Threshold").setValue(75);
+            glow2.property("Glow Radius").setValue(120);
+            glow2.property("Glow Intensity").setValue(0.8);
+        } catch (e2) {}
+
+        app.endUndoGroup();
+        alert("Deep Glow Stack added (two Glow effects). Toggle off while editing for speed.");
+    }
+
+    // =========================================================================
+    // 8. S-CURVE TIME REMAP (Easy Ease style)
+    // =========================================================================
+    function applySCurveTimeRemap() {
+        var comp = app.project.activeItem;
+        if (!comp || !(comp instanceof CompItem)) return alert("Select a composition first.");
+
+        var sel = comp.selectedLayers;
+        if (sel.length < 1) return alert("Select one or more layers first.");
+
+        app.beginUndoGroup("S-Curve Time Remap");
+
+        for (var i = 0; i < sel.length; i++) {
+            var layer = sel[i];
+            try {
+                layer.timeRemapEnabled = true;
+                var tr = layer.property("Time Remap");
+                if (tr.numKeys >= 2) {
+                    // Apply Easy Ease to first and last key
+                    tr.setTemporalEaseAtKey(1, [new KeyframeEase(0.5, 33)], [new KeyframeEase(0.5, 33)]);
+                    tr.setTemporalEaseAtKey(tr.numKeys, [new KeyframeEase(0.5, 33)], [new KeyframeEase(0.5, 33)]);
+                }
+            } catch (e) {}
+        }
+
+        app.endUndoGroup();
+        alert("S-Curve (Easy Ease) applied to Time Remap on selected layers.");
     }
 
     // Build UI
