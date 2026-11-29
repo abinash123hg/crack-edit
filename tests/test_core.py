@@ -110,3 +110,36 @@ class ValidationTests(unittest.TestCase):
         plan["transition"] = []
         with self.assertRaises(MediaError):
             validate_edit_plan(plan, 8)
+
+
+
+class SpeedRampTests(unittest.TestCase):
+    def test_speed_ramp_prompt_builds_eased_keyframes(self):
+        plan = build_plan(10, "phonk beat sync with smooth speed ramping", [1, 2, 3])
+        ramp = plan["speed_ramp"]
+        self.assertTrue(ramp["enabled"])
+        self.assertEqual(ramp["keyframes"][0], {"time": 0.0, "speed": 1.0})
+        self.assertEqual(ramp["keyframes"][-1], {"time": 1.0, "speed": 1.0})
+        self.assertTrue(any(point["speed"] > 1.0 for point in ramp["keyframes"]))
+        self.assertTrue(any(point["speed"] < 1.0 for point in ramp["keyframes"]))
+
+    def test_speed_ramp_keyframes_survive_plan_validation(self):
+        plan = build_plan(10, "smooth speed ramp", [])
+        checked = validate_edit_plan(plan, 10)
+        self.assertEqual(checked["speed_ramp"]["keyframes"], plan["speed_ramp"]["keyframes"])
+
+    def test_speed_ramp_rejects_out_of_range_speed(self):
+        plan = build_plan(10, "smooth speed ramp", [])
+        plan["speed_ramp"]["keyframes"][2]["speed"] = 8.0
+        with self.assertRaises(MediaError):
+            validate_edit_plan(plan, 10)
+
+    def test_speed_ramp_rejects_unsorted_keyframes(self):
+        plan = build_plan(10, "smooth speed ramp", [])
+        plan["speed_ramp"]["keyframes"][2]["time"] = 0.1
+        with self.assertRaises(MediaError):
+            validate_edit_plan(plan, 10)
+
+
+if __name__ == "__main__":
+    unittest.main()
