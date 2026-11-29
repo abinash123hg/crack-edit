@@ -1,7 +1,6 @@
 """
 AI Subject Masking / Cutout + Text Behind Subject
-Uses MediaPipe Selfie Segmentation (lightweight) to isolate the person
-and place glowing Red & Green kinetic typography behind them.
+Improved edge quality: morphological cleanup + stronger feathering.
 """
 from __future__ import annotations
 
@@ -26,11 +25,8 @@ def render_text_behind_subject(
     model_selection: int = 1,
 ) -> dict[str, Any]:
     """
-    Separates foreground subject, renders Red & Green glowing text behind them,
-    and composites the crisp subject cutout back on top.
-
-    Requires: mediapipe, opencv-python, numpy
-    Install with: pip install mediapipe opencv-python-headless
+    Isolates person with MediaPipe, draws chromatic text on background,
+    composites subject on top with soft edges.
     """
     if not HAS_MEDIAPIPE:
         raise RuntimeError(
@@ -55,7 +51,12 @@ def render_text_behind_subject(
     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
     out = cv2.VideoWriter(str(output_video), fourcc, fps, (w, h))
 
+    # Morphological kernel for edge cleanup (reduces speckles)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+
     frames_written = 0
+    prev_alpha = None
+
     while cap.isOpened():
         ret, frame = cap.read()
         if not ret:
@@ -63,13 +64,21 @@ def render_text_behind_subject(
 
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         result = mp_selfie.process(rgb)
-        mask = result.segmentation_mask
+        mask = result.segmentation_mask.astype(np.float32)
 
-        # Smooth feathering so cutout edges never look jagged
-        alpha = cv2.GaussianBlur(mask, (9, 9), 0)
+        # Binary-ish cleanup then soft feather
+        binary = (mask > 0.45).astype(np.uint8)
+        binary = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel)
+        binary = cv2.morphologyEx(binary, cv2.MORPH_OPEN, kernel)
+        alpha = cv2.GaussianBlur(binary.astype(np.float32), (21, 21), 0)
+
+        # Light temporal blend with previous frame to reduce flicker
+        if prev_alpha is not None:
+            alpha = 0.65 * alpha + 0.35 * prev_alpha
+        prev_alpha = alpha.copy()
+
         alpha_3c = np.dstack([alpha] * 3)
 
-        # 1. Background Layer + Glowing Red/Green Kinetic Text
         bg_layer = frame.copy()
         font = cv2.FONT_HERSHEY_DUPLEX
         font_scale = max(0.8, w / 360.0)
@@ -78,32 +87,21 @@ def render_text_behind_subject(
         tx = (w - text_size[0]) // 2
         ty = int(h * 0.36)
 
-        # Red & Green Chromatic Offset Glow (BGR order)
-        cv2.putText(
-            bg_layer, behind_text, (tx - 6, ty), font, font_scale,
-            (60, 20, 255), thickness + 4, cv2.LINE_AA
-        )  # Red-ish
-        cv2.putText(
-            bg_layer, behind_text, (tx + 6, ty), font, font_scale,
-            (0, 255, 133), thickness + 4, cv2.LINE_AA
-        )  # Green-ish
-        cv2.putText(
-            bg_layer, behind_text, (tx, ty), font, font_scale,
-            (255, 255, 255), thickness, cv2.LINE_AA
-        )
+        cv2.putText(bg_layer, behind_text, (tx - 6, ty), font, font_scale, (60, 20, 255), thickness + 4, cv2.LINE_AA)
+        cv2.putText(bg_layer, behind_text, (tx + 6, ty), font, font_scale, (0, 255, 133), thickness + 4, cv2.LINE_AA)
+        cv2.putText(bg_layer, behind_text, (tx, ty), font, font_scale, (255, 255, 255), thickness, cv2.LINE_AA)
 
-        # 2. Optional Neon Cutout Rim Light around Subject
         if add_neon_outline:
-            binary_mask = (alpha > 0.5).astype(np.uint8) * 255
-            edges = cv2.Canny(binary_mask, 100, 200)
-            glow_edges = cv2.GaussianBlur(edges, (15, 15), 0)
-            # Emerald green rim glow
+            edges = cv2.Canny((alpha > 0.5).astype(np.uint8) * 255, 80, 180)
+            glow_edges = cv2.GaussianBlur(edges, (21, 21), 0)
             bg_layer[:, :, 1] = np.clip(
-                bg_layer[:, :, 1].astype(np.float32) + glow_edges * 0.9, 0, 255
+                bg_layer[:, :, 1].astype(np.float32) + glow_edges * 0.85, 0, 255
             ).astype(np.uint8)
 
-        # 3. Composite Foreground Subject over Text
-        composite = (frame.astype(np.float32) * alpha_3c + bg_layer.astype(np.float32) * (1.0 - alpha_3c)).astype(np.uint8)
+        composite = (
+            frame.astype(np.float32) * alpha_3c
+            + bg_layer.astype(np.float32) * (1.0 - alpha_3c)
+        ).astype(np.uint8)
         out.write(composite)
         frames_written += 1
 
@@ -117,4 +115,5 @@ def render_text_behind_subject(
         "text": behind_text,
         "neon_outline": add_neon_outline,
         "output": str(output_video),
+        "edge_quality": "morph_close_open + temporal_blend + large_feather",
     }
