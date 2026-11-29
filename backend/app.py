@@ -25,7 +25,7 @@ WORK.mkdir(exist_ok=True)
 MAX_JOBS = 10
 JOB_MAX_AGE_SECONDS = 30 * 60
 
-app = FastAPI(title="CRACK EDIT", version="0.7.0", description="Local CPU-only multi-clip short video editor.")
+app = FastAPI(title="CRACK EDIT", version="0.8.0", description="Local CPU-only multi-clip short video editor with studio viral FX.")
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
 
 
@@ -55,9 +55,10 @@ def home():
 def health():
     profile = detect_profile()
     return {
-        "status": "ok", "version": "0.7.0", "max_video_seconds": 60,
+        "status": "ok", "version": "0.8.0", "max_video_seconds": 60,
         "local_only": True, "cpu_only": True, "detected_mode": profile["mode"],
         "ram_gb": profile["ram_gb"], "cores": profile["cores"],
+        "studio_fx": ["watermark", "text_behind", "camera_rig", "bezier_ramp"],
     }
 
 
@@ -190,6 +191,14 @@ async def render(
     voiceover: UploadFile | None = File(None),
     captions: bool = Form(False),
     caption_language: str = Form("auto"),
+    # Studio Viral FX (new)
+    watermark_brand: str = Form("EMERALD PULSE"),
+    watermark_style: str = Form("chroma_red_green"),
+    camera_mode: str = Form("pulse_in_out"),
+    enable_bezier_ramp: bool = Form(True),
+    enable_text_behind: bool = Form(False),
+    enable_neon_outline: bool = Form(True),
+    behind_text: str = Form("UNSTOPPABLE"),
 ):
     _cleanup_old_jobs()
     folder = WORK / uuid.uuid4().hex
@@ -212,9 +221,38 @@ async def render(
             style_prompt = prompt or ("phonk beat sync, fast, camera punch, impact flash, sharpen, fade out" if source_report["clip_count"] > 1 else "")
             edit_plan = build_plan(info["duration"], style_prompt, beat_report["beats"])
             edit_plan = validate_edit_plan(edit_plan, float(info["duration"]))
+
+        # Attach studio options into the plan so downstream helpers can read them
+        edit_plan["studio"] = {
+            "watermark_brand": watermark_brand[:40],
+            "watermark_style": watermark_style,
+            "camera_mode": camera_mode,
+            "enable_bezier_ramp": enable_bezier_ramp,
+            "enable_text_behind": enable_text_behind,
+            "enable_neon_outline": enable_neon_outline,
+            "behind_text": behind_text[:32],
+        }
+
         force = None if performance_mode in ("", "auto") else performance_mode
         output = folder / "crack-edit-export.mp4"
         used_profile = render_video(source, None, output, edit_plan, force)
+
+        # Optional: AI Text Behind Subject (requires mediapipe)
+        text_behind_report = None
+        if enable_text_behind:
+            try:
+                from .core.masking import render_text_behind_subject
+                behind_out = folder / "text-behind.mp4"
+                text_behind_report = render_text_behind_subject(
+                    output, behind_out,
+                    behind_text=behind_text[:32],
+                    add_neon_outline=enable_neon_outline,
+                )
+                if behind_out.exists() and behind_out.stat().st_size > 0:
+                    behind_out.replace(output)
+            except Exception as exc:
+                text_behind_report = {"enabled": False, "error": str(exc)}
+
         speed_ramp_report = apply_speed_ramp(output, edit_plan.get("speed_ramp"), used_profile)
         audio_report = mix_audio_tracks(output, source, voiceover_path, audio_path)
         caption_report = None
@@ -236,6 +274,10 @@ async def render(
             "plan": edit_plan, "source": source_report, "performance": used_profile,
             "audio_mix": audio_report, "speed_ramp": speed_ramp_report,
             "captions": caption_report, "quality_check": qc_report,
+            "studio": {
+                **edit_plan["studio"],
+                "text_behind": text_behind_report,
+            },
         }
     except (MediaError, OSError) as exc:
         shutil.rmtree(folder, ignore_errors=True)
