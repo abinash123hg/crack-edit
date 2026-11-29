@@ -3,19 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>CRACK EDIT — Quick Edit Studio</title>
+  <title>CRACK EDIT — Studio Viral Reel Engine</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <main class="shell">
     <header class="top">
-      <div class="brand"><span class="mark">CE</span><div><b>CRACK EDIT</b><small>LOCAL · CPU RENDER · v0.7.0</small></div></div>
+      <div class="brand"><span class="mark">CE</span><div><b>CRACK EDIT</b><small>STUDIO · 1080×1920 · 60FPS · v0.8.0</small></div></div>
       <span class="pill"><i></i> LOCAL ONLY</span>
     </header>
     <section class="hero">
-      <p class="eyebrow">MULTI-CLIP QUICK EDIT</p>
-      <h1>Your clips.<br><em>One rhythm.</em></h1>
-      <p class="sub">Select 3–6 raw clips (each up to 6 seconds), add a phonk/music track, and build a beat-aware vertical edit. No Ollama or cloud AI required.</p>
+      <p class="eyebrow">MULTI-CLIP VIRAL REEL ENGINE</p>
+      <h1>Your clips.<br><em>Studio rhythm.</em></h1>
+      <p class="sub">3–6 raw clips + phonk track → beat-aware vertical edit with AI cutout, bezier speed ramps, AE camera rig & studio watermarks.</p>
     </section>
     <section class="panel">
       <div class="section-head"><div><span class="num">01</span><h2>Your media</h2></div><span class="hint">3–6 CLIPS · ONE MUSIC TRACK</span></div>
@@ -36,6 +36,7 @@
           <input id="voiceover" type="file" accept="audio/*">
         </label>
       </div>
+
       <div class="section-head prompt-head"><div><span class="num">02</span><h2>Editing style</h2></div><span class="hint">OPTIONAL · AUTO STYLE IF BLANK</span></div>
       <textarea id="prompt" maxlength="500" placeholder="Example: phonk beat sync, camera punch, whip pan, impact flash, sharpen, title: 'AIFLUX'"></textarea>
       <div class="chips">
@@ -45,6 +46,55 @@
         <button data-prompt="fast beat sync, chaos, camera punch, flash, sharpen">Fast / Aggressive</button>
         <button data-prompt="phonk beat sync, smooth speed ramping, keyframe easing, camera punch, impact flash, sharpen">Smooth Speed Ramp</button>
       </div>
+
+      <!-- STUDIO CONTROLS -->
+      <div class="section-head" style="margin-top:22px"><div><span class="num">03</span><h2>Studio Viral FX</h2></div><span class="hint">WATERMARK · AI CUTOUT · CAMERA · SPEED</span></div>
+
+      <div class="studio-grid">
+        <label class="studio-field">
+          <span>Watermark Brand</span>
+          <input id="wmBrand" type="text" value="EMERALD PULSE" placeholder="Brand name">
+        </label>
+        <label class="studio-field">
+          <span>Brand Preset</span>
+          <select id="wmPreset">
+            <option value="EMERALD PULSE">EMERALD PULSE</option>
+            <option value="CRIMSON & SAGE">CRIMSON & SAGE</option>
+            <option value="CHROMA MOTION">CHROMA MOTION</option>
+            <option value="OBSIDIAN MOTION">OBSIDIAN MOTION</option>
+            <option value="RGB STUDIO">RGB STUDIO</option>
+            <option value="NEON FRAME">NEON FRAME</option>
+          </select>
+        </label>
+        <label class="studio-field">
+          <span>Watermark FX Style</span>
+          <select id="wmStyle">
+            <option value="chroma_red_green">Chroma Red & Green</option>
+            <option value="fire_burn_glow">Fire / Burn Glow</option>
+            <option value="glitch_typewriter">Glitch Typewriter</option>
+          </select>
+        </label>
+        <label class="studio-field">
+          <span>AE Camera Rig Mode</span>
+          <select id="cameraMode">
+            <option value="pulse_in_out">Pulse In/Out (breathing)</option>
+            <option value="zoom_in">Zoom In</option>
+            <option value="zoom_out">Zoom Out</option>
+            <option value="whip_pan">Whip Pan</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="studio-toggles">
+        <label><input id="enableBezierRamp" type="checkbox" checked> Bezier Optical-Flow Speed Ramp</label>
+        <label><input id="enableTextBehind" type="checkbox"> AI Text Behind Subject</label>
+        <label><input id="enableNeonOutline" type="checkbox" checked> Neon Subject Outline</label>
+      </div>
+      <label class="studio-field" style="margin-top:8px">
+        <span>Text Behind Subject</span>
+        <input id="behindText" type="text" value="UNSTOPPABLE" placeholder="Text to place behind subject">
+      </label>
+
       <div class="section-head" style="margin-top:18px"><div><span class="num">CPU</span><h2>Performance</h2></div><span class="hint">3 GB RAM SAFE MODE</span></div>
       <select id="perfMode" class="perf-select">
         <option value="auto">Auto Detect (recommended)</option>
@@ -60,11 +110,11 @@
       <p id="status" class="status" aria-live="polite">Ready · CPU-only · local processing.</p>
     </section>
     <section class="panel results">
-      <div class="section-head"><div><span class="num">03</span><h2>Generated edit</h2></div><span id="beatCount" class="hint">WAITING FOR CLIPS</span></div>
+      <div class="section-head"><div><span class="num">04</span><h2>Generated edit</h2></div><span id="beatCount" class="hint">WAITING FOR CLIPS</span></div>
       <pre id="plan">Your clip order, beat estimate and edit settings will appear here.</pre>
       <a id="download" class="download hidden" href="#">Download MP4 export ↗</a>
     </section>
-    <footer>CRACK EDIT · PRIVATE · CPU + FFMPEG <span>v0.7.0</span></footer>
+    <footer>CRACK EDIT · PRIVATE · CPU + FFMPEG · STUDIO VIRAL <span>v0.8.0</span></footer>
   </main>
   <script src="/static/app.js"></script>
 </body>

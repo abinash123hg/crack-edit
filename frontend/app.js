@@ -20,6 +20,11 @@ document.querySelectorAll("[data-prompt]").forEach((button) =>
   button.addEventListener("click", () => { $("prompt").value = button.dataset.prompt; latestPlan = null; })
 );
 
+// Brand preset → brand input sync
+$("wmPreset").addEventListener("change", () => {
+  $("wmBrand").value = $("wmPreset").value;
+});
+
 function setStatus(message, type = "") {
   $("status").textContent = message;
   $("status").className = "status " + type;
@@ -30,7 +35,10 @@ function editKey() {
   return JSON.stringify({
     prompt: $("prompt").value,
     clips,
-    audio: audio ? [audio.name, audio.size, audio.lastModified] : null
+    audio: audio ? [audio.name, audio.size, audio.lastModified] : null,
+    wmBrand: $("wmBrand").value,
+    wmStyle: $("wmStyle").value,
+    cameraMode: $("cameraMode").value,
   });
 }
 function formData() {
@@ -45,6 +53,16 @@ function formData() {
   data.append("caption_language", $("captionLanguage").value);
   data.append("prompt", $("prompt").value);
   data.append("performance_mode", $("perfMode").value || "auto");
+
+  // Studio Viral FX
+  data.append("watermark_brand", $("wmBrand").value || "EMERALD PULSE");
+  data.append("watermark_style", $("wmStyle").value || "chroma_red_green");
+  data.append("camera_mode", $("cameraMode").value || "pulse_in_out");
+  data.append("enable_bezier_ramp", $("enableBezierRamp").checked ? "true" : "false");
+  data.append("enable_text_behind", $("enableTextBehind").checked ? "true" : "false");
+  data.append("enable_neon_outline", $("enableNeonOutline").checked ? "true" : "false");
+  data.append("behind_text", $("behindText").value || "UNSTOPPABLE");
+
   return data;
 }
 async function request(url, data) {
@@ -79,13 +97,13 @@ $("analyze").addEventListener("click", async () => {
 $("render").addEventListener("click", async () => {
   try {
     $("render").disabled = true; $("analyze").disabled = true;
-    setStatus("Rendering your montage with CPU-only FFmpeg. 3 GB mode can take longer…");
+    setStatus("Rendering studio viral reel with CPU-only FFmpeg…");
     const data = formData();
     if (latestPlan) data.append("plan", JSON.stringify(latestPlan));
     const result = await request("/api/render", data);
     $("download").href = result.download_url;
     $("download").classList.remove("hidden");
-    $("plan").textContent = JSON.stringify({source: result.source, performance: result.performance, speed_ramp: result.speed_ramp, audio_mix: result.audio_mix, quality_check: result.quality_check, plan: result.plan}, null, 2);
+    $("plan").textContent = JSON.stringify({source: result.source, performance: result.performance, speed_ramp: result.speed_ramp, audio_mix: result.audio_mix, quality_check: result.quality_check, studio: result.studio, plan: result.plan}, null, 2);
     const qc = result.quality_check?.status || "QC unavailable";
     setStatus("Export ready · " + (result.size_bytes / 1024 / 1024).toFixed(1) +
       " MB · " + (result.performance?.label || "CPU") + " · QC " + qc, "ok");
