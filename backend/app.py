@@ -263,14 +263,35 @@ async def render(
     text_template: str = Form("royal_gold"),
     text_placement: str = Form("center_3d"),
     sync_text_to_beats: bool = Form(True),
+    job_id: str = Form(""),
 ):
     _cleanup_old_jobs()
-    folder = WORK / uuid.uuid4().hex
-    folder.mkdir(parents=True)
+    reuse_analysis = bool(job_id)
+    if reuse_analysis and (not job_id.isalnum() or len(job_id) != 32):
+        raise HTTPException(status_code=400, detail="Invalid analysis job. Analyse your clips again.")
+    folder = WORK / job_id if reuse_analysis else WORK / uuid.uuid4().hex
+    if reuse_analysis:
+        if not folder.is_dir():
+            raise HTTPException(status_code=410, detail="Analysis expired. Analyse your clips again.")
+    else:
+        folder.mkdir(parents=True)
     try:
-        source, audio_path, _, beat_report, source_report = await build_source(
-            video, clips, audio, folder, performance_mode
-        )
+        if reuse_analysis:
+            metadata_path = folder / "analysis.json"
+            if not metadata_path.is_file():
+                raise MediaError("Analysis data is missing. Analyse your clips again.")
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+            source = folder / Path(metadata["source_name"]).name
+            audio_name = metadata.get("audio_name")
+            audio_path = folder / Path(audio_name).name if audio_name else None
+            if not source.is_file() or (audio_path and not audio_path.is_file()):
+                raise MediaError("Analysed media is missing. Analyse your clips again.")
+            beat_report = metadata.get("beat_report") or {"beats": [], "bpm": None, "confidence": 0.0}
+            source_report = metadata.get("source_report") or {"clip_count": 1}
+        else:
+            source, audio_path, _, beat_report, source_report = await build_source(
+                video, clips, audio, folder, performance_mode
+            )
         info = check_video(source)
         voiceover_path = await save_upload(voiceover, folder, "voiceover") if voiceover and voiceover.filename else None
         if plan:
