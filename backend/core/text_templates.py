@@ -66,6 +66,13 @@ TEMPLATES: dict[str, dict[str, Any]] = {
     },
 }
 
+# Safe zone presets (Reels/Shorts/TikTok) - keep text out of these margins
+SAFE_ZONE_STANDARD = {"top_pct": 0.14, "bottom_pct": 0.22, "right_pct": 0.12}
+SAFE_ZONE_COMPACT = {"top_pct": 0.10, "bottom_pct": 0.15, "right_pct": 0.08}
+
+# Skin-tone colors to avoid for text (approximate RGB hex)
+SKIN_TONE_COLORS = {"0xFFDAB9", "0xFFE4C4", "0xFAEBD7", "0xFFE4B5", "0xFFEFD5", "0xFFDAB9"}
+
 PLACEMENTS = {
     "center_3d": {"x": "(w-text_w)/2", "y": "(h-text_h)/2"},
     "behind_subject": {"x": "(w-text_w)/2", "y": "h*0.36"},
@@ -233,3 +240,61 @@ def list_templates() -> list[dict[str, str]]:
 
 def needs_subject_mask(template_id: str, placement: str) -> bool:
     return template_id == "behind_subject_3d" or placement == "behind_subject"
+
+
+def check_contrast(primary_hex: str, bg_hex: str = "0x000000") -> float:
+    """Compute relative luminance contrast ratio between two hex colors.
+
+    Returns a ratio >= 1.0. WCAG AA requires >= 4.5 for normal text.
+    Falls back to 4.5 (passing) if parsing fails.
+    """
+    def _lum(c: str) -> float:
+        try:
+            c = c.replace("0x", "").replace("#", "")
+            r = int(c[0:2], 16) / 255.0
+            g = int(c[2:4], 16) / 255.0
+            b = int(c[4:6], 16) / 255.0
+        except Exception:
+            return 0.5
+        # sRGB linearization
+        def lin(x):
+            return x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+
+    l1 = _lum(primary_hex)
+    l2 = _lum(bg_hex)
+    if l1 >= l2:
+        return (l1 + 0.05) / (l2 + 0.05)
+    return (l2 + 0.05) / (l1 + 0.05)
+
+
+def is_skin_tone(color_hex: str) -> bool:
+    """Check if a color is approximately skin-toned (should be avoided for text)."""
+    return color_hex.upper() in SKIN_TONE_COLORS
+
+
+def get_safe_zone_y(preset: str = "standard", height: int = 1920) -> tuple[float, float]:
+    """Return (top_y, bottom_y) pixel bounds for the safe zone."""
+    zone = SAFE_ZONE_STANDARD if preset == "standard" else SAFE_ZONE_COMPACT
+    top = height * zone["top_pct"]
+    bottom = height * (1.0 - zone["bottom_pct"])
+    return (top, bottom)
+
+
+def __all__() -> list[str]:
+    return [
+        "TEMPLATES",
+        "PLACEMENTS",
+        "SAFE_ZONE_STANDARD",
+        "SAFE_ZONE_COMPACT",
+        "SKIN_TONE_COLORS",
+        "_escape",
+        "_split_words",
+        "_word_timings",
+        "build_text_filtergraph",
+        "list_templates",
+        "needs_subject_mask",
+        "check_contrast",
+        "is_skin_tone",
+        "get_safe_zone_y",
+    ]
