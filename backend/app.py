@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -11,6 +12,8 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from .core.audio import analyze_beats
+from .core.grade import list_niche_looks
+from .core.masking import list_cutout_modes, mask_video, render_text_behind_subject
 from .core.media import (
     AUDIO_EXTS,
     MAX_CLIPS,
@@ -25,40 +28,55 @@ from .core.media import (
     run,
     validate_upload,
 )
-from .core.planner import build_plan, validate_edit_plan
-from .core.render import render_video
+from .core.planner import NICHE_STYLES, build_plan, resolve_style, validate_edit_plan, write_retention_plan
+from .core.reframe import reframe_to_portrait
+from .core.render import detect_hardware_encoder, make_proxy, render_video, resolve_quality
 from .core.speed_ramp import apply_speed_ramp
 from .core.pro_pipeline import burn_subtitles, mix_audio_tracks, quality_check, transcribe_to_srt
 from .core.text_templates import build_text_filtergraph, list_templates, needs_subject_mask
 from .hardware_profile import detect_profile
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tools.qa.gate import evaluate_video  # noqa: E402
+
 FRONTEND = ROOT / "frontend"
 WORK = ROOT / "tmp"
 WORK.mkdir(exist_ok=True)
 MAX_JOBS = 10
 JOB_MAX_AGE_SECONDS = 30 * 60
+VERSION = "0.9.4"
+QUALITY_OPTIONS = ["auto", "1080p60", "1080p30", "720p", "480p", "proxy"]
 
 app = FastAPI(
     title="CRACK EDIT",
-    version="0.9.3",
+    version=VERSION,
     description="Local CPU-only multi-clip short video editor with studio viral FX & 3D typography.",
 )
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
+
+
+def _looks_like_job(folder: Path) -> bool:
+    name = folder.name
+    if len(name) == 12 and all(ch in "0123456789abcdef-" for ch in name):
+        return True
+    return False
 
 
 def _cleanup_old_jobs() -> None:
     try:
         now = time.time()
         for folder in list(WORK.iterdir()):
-            if folder.is_dir():
+            if folder.is_dir() and _looks_like_job(folder):
                 try:
                     if now - folder.stat().st_mtime > JOB_MAX_AGE_SECONDS:
                         shutil.rmtree(folder, ignore_errors=True)
                 except OSError:
                     pass
         folders = sorted(
-            [p for p in WORK.iterdir() if p.is_dir()],
+            [p for p in WORK.iterdir() if p.is_dir() and _looks_like_job(p)],
             key=lambda p: p.stat().st_mtime,
             reverse=True,
         )
@@ -78,7 +96,7 @@ def health():
     profile = detect_profile()
     return {
         "status": "ok",
-        "version": "0.9.3",
+        "version": VERSION,
         "max_video_seconds": 72,
         "min_clips": MIN_CLIPS,
         "max_clips": MAX_CLIPS,
@@ -88,6 +106,11 @@ def health():
         "detected_mode": profile["mode"],
         "ram_gb": profile["ram_gb"],
         "cores": profile["cores"],
+        "hardware_encoder": detect_hardware_encoder()["encoder"],
+        "quality_options": QUALITY_OPTIONS,
+        "niche_presets": sorted(NICHE_STYLES),
+        "cutout_modes": list_cutout_modes(),
+        "grade_looks": list_niche_looks(),
         "studio_fx": [
             "watermark",
             "text_behind",
@@ -95,6 +118,8 @@ def health():
             "bezier_ramp",
             "text_templates",
             "per_word_kinetic",
+            "bass_camera_fx",
+            "hardware_encoder_fallback",
         ],
         "text_templates": list_templates(),
     }
@@ -171,6 +196,390 @@ async def build_source(
     return source, total
 
 
+def _analysis_file(folder: Path) -> Path:
+    return folder / "analysis.json"
+
+
+def _write_analysis(folder: Path, payload: dict) -> None:
+    _analysis_file(folder).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
+def _read_analysis(folder: Path) -> dict | None:
+    path = _analysis_file(folder)
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _resolve_requested_style(prompt: str, style: str, niche: str, preset: str) -> str:
+    explicit = (style or niche or preset or "").strip()
+    return resolve_style(prompt, explicit or None)
+
+
+def _studio_payload(
+    watermark_brand: str,
+    watermark_style: str,
+    camera_mode: str,
+    cutout_mode: str,
+    punch_intensity: float,
+    safe_zone_preset: str,
+    reframe: bool,
+    behind_text: str,
+    enable_text_behind: bool,
+) -> dict:
+    return {
+        "watermark_brand": (watermark_brand or "EMERALD PULSE")[:40],
+        "watermark_style": watermark_style or "chroma_red_green",
+        "watermark_opacity": 0.6,
+        "camera_mode": camera_mode or "pulse_in_out",
+        "cutout_mode": cutout_mode or "auto",
+        "punch_intensity": max(0.0, min(2.0, float(punch_intensity))),
+        "safe_zone_preset": safe_zone_preset if safe_zone_preset in ("standard", "compact") else "standard",
+        "reframe": bool(reframe),
+        "behind_text": (behind_text or "UNSTOPPABLE")[:70],
+        "enable_text_behind": bool(enable_text_behind),
+    }
+
+
+def _apply_plan_options(plan: dict, studio: dict, quality: str) -> dict:
+    plan["studio"] = studio
+    params = plan.setdefault("niche_params", {})
+    params["camera_impact_strength"] = round(1.0 * float(studio.get("punch_intensity", 1.0)), 3)
+    params["safe_zone_preset"] = studio.get("safe_zone_preset", "standard")
+    params["reframe"] = bool(studio.get("reframe", True))
+    params["cutout_mode"] = studio.get("cutout_mode", "auto")
+    plan["safe_zone_preset"] = params["safe_zone_preset"]
+    plan["reframe"] = params["reframe"]
+    plan["cutout_mode"] = params["cutout_mode"]
+    plan["quality"] = quality
+    if studio.get("behind_text"):
+        plan["title"] = plan.get("title") or studio["behind_text"]
+        plan["text_placement"] = "behind_subject" if studio.get("enable_text_behind") else plan.get("text_placement", "center_3d")
+    return plan
+
+
+def _build_analysis_response(
+    job_id: str,
+    folder: Path,
+    source: Path,
+    duration: float,
+    clip_count: int,
+    audio_path: Path | None,
+    beats_info: dict,
+    plan: dict,
+    studio: dict,
+) -> dict:
+    plan = _apply_plan_options(plan, studio, str(plan.get("quality") or "auto"))
+    validated = validate_edit_plan(plan, duration)
+    write_retention_plan(validated, folder / "retention_plan.json")
+    payload = {
+        "job_id": job_id,
+        "source": {
+            "path": str(source),
+            "duration": round(duration, 3),
+            "clip_count": clip_count,
+            "beat_synced": bool(beats_info.get("beats")),
+            "resolution": "auto",
+        },
+        "analysis_path": str(_analysis_file(folder)),
+        "plan": validated,
+        "beats": beats_info,
+        "beat_markers": beats_info.get("beats") or [],
+        "bpm_estimate": beats_info.get("bpm"),
+        "beat_confidence": beats_info.get("confidence"),
+        "style": validated.get("style"),
+        "niche_params": validated.get("niche_params"),
+        "retention": validated.get("retention"),
+        "studio": studio,
+        "presets": sorted(NICHE_STYLES),
+        "cutout_modes": list_cutout_modes(),
+        "quality_options": QUALITY_OPTIONS,
+        "retention_plan_path": str(folder / "retention_plan.json"),
+    }
+    _write_analysis(folder, {
+        "job_id": job_id,
+        "source": str(source),
+        "duration": duration,
+        "clip_count": clip_count,
+        "audio": str(audio_path) if audio_path else None,
+        "beats": beats_info,
+        "plan": validated,
+        "studio": studio,
+    })
+    return payload
+
+
+async def _analyze_inputs(
+    video: UploadFile | None,
+    clips: list[UploadFile] | None,
+    audio: UploadFile | None,
+    folder: Path,
+    prompt: str,
+    style: str,
+    niche: str,
+    preset: str,
+    wm_brand: str,
+    wm_style: str,
+    camera_mode: str,
+    cutout_mode: str,
+    punch_intensity: float,
+    safe_zone_preset: str,
+    reframe: bool,
+    behind_text: str,
+    enable_text_behind: bool,
+    quality: str,
+) -> tuple[Path, float, int, Path | None, dict, dict, dict]:
+    clip_count = len([c for c in (clips or []) if c and c.filename]) or 1
+    source, duration = await build_source(video, clips, folder)
+    audio_path = None
+    if audio and audio.filename:
+        audio_path = await save_upload(audio, folder, "audio")
+    beats_info = {"beats": [], "bass_hits": [], "bpm": None, "confidence": 0.0, "lead_ms": -35.0}
+    if audio_path:
+        try:
+            beats_info = analyze_beats(audio_path, duration)
+        except Exception:
+            beats_info = {"beats": [], "bass_hits": [], "bpm": None, "confidence": 0.0, "lead_ms": -35.0}
+
+    chosen_style = _resolve_requested_style(prompt, style, niche, preset)
+    plan = build_plan(
+        duration,
+        prompt,
+        beats_info.get("beats") or [],
+        bass_hits=beats_info.get("bass_hits") or [],
+        style=chosen_style,
+        retention_path=folder / "retention_plan.json",
+    )
+    studio = _studio_payload(
+        wm_brand, wm_style, camera_mode, cutout_mode, punch_intensity,
+        safe_zone_preset, reframe, behind_text, enable_text_behind,
+    )
+    plan["quality"] = quality or "auto"
+    return source, duration, clip_count, audio_path, beats_info, plan, studio
+
+
+@app.post("/api/analyze")
+async def analyze(
+    video: UploadFile | None = File(None),
+    clips: list[UploadFile] | None = File(None),
+    audio: UploadFile | None = File(None),
+    prompt: str = Form("cinematic short"),
+    performance_mode: str = Form("auto"),
+    style: str = Form(""),
+    niche: str = Form(""),
+    preset: str = Form(""),
+    watermark_brand: str = Form("EMERALD PULSE"),
+    watermark_style: str = Form("chroma_red_green"),
+    camera_mode: str = Form("pulse_in_out"),
+    cutout_mode: str = Form("auto"),
+    punch_intensity: float = Form(1.0),
+    safe_zone_preset: str = Form("standard"),
+    reframe: bool = Form(True),
+    behind_text: str = Form("UNSTOPPABLE"),
+    enable_text_behind: bool = Form(False),
+    quality: str = Form("auto"),
+):
+    _cleanup_old_jobs()
+    job_id = str(uuid.uuid4())[:12]
+    folder = WORK / job_id
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        source, duration, clip_count, audio_path, beats_info, plan, studio = await _analyze_inputs(
+            video, clips, audio, folder, prompt, style, niche, preset,
+            watermark_brand, watermark_style, camera_mode, cutout_mode,
+            punch_intensity, safe_zone_preset, reframe, behind_text,
+            enable_text_behind, quality,
+        )
+        return _build_analysis_response(
+            job_id, folder, source, duration, clip_count, audio_path,
+            beats_info, plan, studio,
+        )
+    except MediaError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Analysis failed: {exc}") from exc
+
+
+@app.post("/api/render")
+async def render(
+    video: UploadFile | None = File(None),
+    clips: list[UploadFile] | None = File(None),
+    audio: UploadFile | None = File(None),
+    voiceover: UploadFile | None = File(None),
+    job_id: str = Form(""),
+    plan: str = Form(""),
+    prompt: str = Form("cinematic short"),
+    performance_mode: str = Form("auto"),
+    style: str = Form(""),
+    niche: str = Form(""),
+    preset: str = Form(""),
+    watermark_brand: str = Form("EMERALD PULSE"),
+    watermark_style: str = Form("chroma_red_green"),
+    camera_mode: str = Form("pulse_in_out"),
+    cutout_mode: str = Form("auto"),
+    punch_intensity: float = Form(1.0),
+    safe_zone_preset: str = Form("standard"),
+    reframe: bool = Form(True),
+    behind_text: str = Form("UNSTOPPABLE"),
+    enable_text_behind: bool = Form(False),
+    enable_neon_outline: bool = Form(True),
+    quality: str = Form("auto"),
+    hardware_accel: bool = Form(True),
+    proxy: bool = Form(False),
+    output_fps: int = Form(0),
+    captions: bool = Form(False),
+    caption_language: str = Form("auto"),
+):
+    _cleanup_old_jobs()
+    folder = WORK / job_id if job_id else WORK / str(uuid.uuid4())[:12]
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        analysis = _read_analysis(folder) if job_id else None
+        if analysis:
+            source = Path(analysis["source"])
+            duration = float(analysis["duration"])
+            clip_count = int(analysis.get("clip_count", 1))
+            audio_path = Path(analysis["audio"]) if analysis.get("audio") else None
+            beats_info = analysis.get("beats") or {}
+            base_plan = analysis.get("plan") or {}
+            studio = analysis.get("studio") or {}
+            # Form values win over saved analysis values.
+            studio.update(_studio_payload(
+                watermark_brand, watermark_style, camera_mode, cutout_mode,
+                punch_intensity, safe_zone_preset, reframe, behind_text,
+                enable_text_behind,
+            ))
+            if not source.exists():
+                raise MediaError("The analysed source has expired. Analyse the clips again.")
+        else:
+            source, duration, clip_count, audio_path, beats_info, base_plan, studio = await _analyze_inputs(
+                video, clips, audio, folder, prompt, style, niche, preset,
+                watermark_brand, watermark_style, camera_mode, cutout_mode,
+                punch_intensity, safe_zone_preset, reframe, behind_text,
+                enable_text_behind, quality,
+            )
+
+        edit_plan = base_plan
+        if plan.strip():
+            try:
+                edit_plan = json.loads(plan)
+            except json.JSONDecodeError as exc:
+                raise MediaError("The edit plan is not valid JSON.") from exc
+        edit_plan = _apply_plan_options(dict(edit_plan), studio, quality)
+        edit_plan = validate_edit_plan(edit_plan, duration)
+
+        render_source = source
+        reframe_result = None
+        if studio.get("reframe"):
+            try:
+                if quality and quality not in ("", "auto"):
+                    dims = resolve_quality(quality) or {}
+                    target_w = int(dims.get("width") or 1080)
+                    target_h = int(dims.get("height") or 1920)
+                    target_fps = int(dims.get("fps") or 30)
+                else:
+                    profile = detect_profile(None if performance_mode == "auto" else performance_mode)
+                    target_w = int(profile["width"])
+                    target_h = int(profile["height"])
+                    target_fps = int(profile["fps"])
+                reframed = folder / "reframed.mp4"
+                reframe_result = reframe_to_portrait(
+                    source, reframed, target_w, target_h, target_fps
+                )
+                render_source = reframed
+            except MediaError as exc:
+                reframe_result = {"error": str(exc), "method": "skipped"}
+
+        voiceover_path = None
+        if voiceover and voiceover.filename:
+            voiceover_path = await save_upload(voiceover, folder, "voiceover")
+
+        out = folder / ("proxy_preview.mp4" if proxy else "final.mp4")
+        result = render_video(
+            render_source,
+            audio_path,
+            out,
+            edit_plan,
+            performance_mode=None if performance_mode == "auto" else performance_mode,
+            hardware_accel=hardware_accel,
+            proxy=proxy,
+            quality=None if quality in ("", "auto") else quality,
+            output_fps=output_fps or None,
+        )
+
+        cutout_result = None
+        if enable_text_behind and cutout_mode not in ("none", ""):
+            masked = folder / "cutout_tmp.mp4"
+            cutout_result = render_text_behind_subject(
+                out, masked,
+                behind_text or edit_plan.get("title") or "UNSTOPPABLE",
+                enable_neon_outline,
+                cutout_mode=cutout_mode,
+            )
+            masked.replace(out)
+            edit_plan["cutout"] = cutout_result
+
+        if audio_path or voiceover_path:
+            try:
+                audio_mix = mix_audio_tracks(out, render_source, voiceover_path, audio_path)
+            except MediaError:
+                audio_mix = {"source_audio": False, "voiceover": bool(voiceover_path), "music": bool(audio_path), "ducking": False, "target_loudness_lufs": -14}
+        else:
+            audio_mix = {"source_audio": False, "voiceover": False, "music": False, "ducking": False, "target_loudness_lufs": -14}
+
+        qc = quality_check(out, expected_duration=float(edit_plan.get("duration") or duration))
+        try:
+            qa_report = evaluate_video(
+                out, edit_plan,
+                beats=beats_info.get("beats") or [],
+                bass_hits=beats_info.get("bass_hits") or [],
+                report_path=folder / "qa_report.json",
+            )
+        except MediaError as exc:
+            qa_report = {"status": "WARN", "passed": False, "failures": [str(exc)], "checks": {}}
+
+        info = probe(out)
+        response = {
+            "job_id": folder.name,
+            "plan": edit_plan,
+            "source": {
+                "clip_count": clip_count,
+                "duration": round(duration, 3),
+                "beat_synced": bool(beats_info.get("beats")),
+            },
+            "performance": result,
+            "reframe": reframe_result,
+            "speed_ramp": edit_plan.get("speed_ramp"),
+            "audio_mix": audio_mix,
+            "quality_check": qc,
+            "qa_report": qa_report,
+            "studio": studio,
+            "cutout": cutout_result,
+            "text_template": edit_plan.get("text_placement"),
+            "beats": beats_info,
+            "size_bytes": out.stat().st_size,
+            "download_url": f"/api/download/{folder.name}",
+        }
+        _write_analysis(folder, {
+            "job_id": folder.name,
+            "source": str(source),
+            "duration": duration,
+            "clip_count": clip_count,
+            "audio": str(audio_path) if audio_path else None,
+            "beats": beats_info,
+            "plan": edit_plan,
+            "studio": studio,
+        })
+        return response
+    except MediaError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Render failed: {exc}") from exc
+
+
 @app.post("/api/edit")
 async def edit(
     video: UploadFile | None = File(None),
@@ -182,6 +591,16 @@ async def edit(
     watermark_style: str = Form("chroma_red_green"),
     camera_mode: str = Form("pulse_in_out"),
     preview: bool = Form(False),
+    style: str = Form(""),
+    niche: str = Form(""),
+    preset: str = Form(""),
+    cutout_mode: str = Form("auto"),
+    punch_intensity: float = Form(1.0),
+    safe_zone_preset: str = Form("standard"),
+    reframe: bool = Form(True),
+    quality: str = Form("auto"),
+    hardware_accel: bool = Form(True),
+    proxy: bool = Form(False),
 ):
     _cleanup_old_jobs()
     job_id = str(uuid.uuid4())[:12]
@@ -194,20 +613,28 @@ async def edit(
         if audio and audio.filename:
             audio_path = await save_upload(audio, folder, "audio")
 
-        beats_info = {"beats": [], "lead_ms": -35}
+        beats_info = {"beats": [], "bass_hits": [], "lead_ms": -35}
         if audio_path:
             try:
                 beats_info = analyze_beats(audio_path, duration)
             except Exception:
                 pass
 
-        edit_plan = build_plan(duration, prompt, beats_info.get("beats") or [])
+        chosen_style = _resolve_requested_style(prompt, style, niche, preset)
+        edit_plan = build_plan(
+            duration,
+            prompt,
+            beats_info.get("beats") or [],
+            bass_hits=beats_info.get("bass_hits") or [],
+            style=chosen_style,
+            retention_path=folder / "retention_plan.json",
+        )
         edit_plan = validate_edit_plan(edit_plan, duration)
-        edit_plan["studio"] = {
-            "watermark_brand": watermark_brand[:40],
-            "watermark_style": watermark_style,
-            "camera_mode": camera_mode,
-        }
+        studio = _studio_payload(
+            watermark_brand, watermark_style, camera_mode, cutout_mode,
+            punch_intensity, safe_zone_preset, reframe, "UNSTOPPABLE", False,
+        )
+        edit_plan = _apply_plan_options(edit_plan, studio, quality)
 
         out = folder / ("preview.mp4" if preview else "final.mp4")
         result = render_video(
@@ -216,14 +643,27 @@ async def edit(
             out,
             edit_plan,
             performance_mode=None if performance_mode == "auto" else performance_mode,
+            hardware_accel=hardware_accel,
+            proxy=bool(preview or proxy),
+            quality=None if quality in ("", "auto") else quality,
         )
+        try:
+            qa_report = evaluate_video(
+                out, edit_plan,
+                beats=beats_info.get("beats") or [],
+                bass_hits=beats_info.get("bass_hits") or [],
+                report_path=folder / "qa_report.json",
+            )
+        except MediaError as exc:
+            qa_report = {"status": "WARN", "passed": False, "failures": [str(exc)], "checks": {}}
 
         return {
             "job_id": job_id,
             "plan": edit_plan,
             "result": result,
             "beats": beats_info,
-            "studio": edit_plan["studio"],
+            "studio": studio,
+            "qa_report": qa_report,
             "download": f"/api/download/{job_id}",
         }
     except MediaError as exc:
@@ -235,7 +675,7 @@ async def edit(
 @app.get("/api/download/{job_id}")
 def download(job_id: str):
     folder = WORK / job_id
-    for name in ("final.mp4", "preview.mp4"):
+    for name in ("final.mp4", "preview.mp4", "proxy_preview.mp4"):
         path = folder / name
         if path.exists():
             return FileResponse(path, media_type="video/mp4", filename=name)
@@ -245,3 +685,16 @@ def download(job_id: str):
 @app.get("/api/templates")
 def templates():
     return list_templates()
+
+
+@app.get("/api/presets")
+def presets():
+    return {
+        "niche_presets": [
+            {"id": key, **value} for key, value in sorted(NICHE_STYLES.items())
+        ],
+        "cutout_modes": list_cutout_modes(),
+        "quality_options": QUALITY_OPTIONS,
+        "grade_looks": list_niche_looks(),
+        "safe_zone_presets": ["standard", "compact"],
+    }

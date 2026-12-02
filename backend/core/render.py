@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 from functools import lru_cache
 from pathlib import Path
@@ -139,9 +140,34 @@ def _escape_drawtext(value: str) -> str:
     )
 
 
+@lru_cache(maxsize=1)
+def _drawtext_fontfile() -> str | None:
+    """Locate a usable bold font so drawtext works without fontconfig."""
+    candidates = [
+        Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / "arialbd.ttf",
+        Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / "segoeuib.ttf",
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+        Path("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
+        Path("/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
+        Path("/Library/Fonts/Arial Bold.ttf"),
+    ]
+    for candidate in candidates:
+        try:
+            if candidate.exists():
+                return str(candidate)
+        except OSError:
+            continue
+    return None
+
+
 def _draw(text: str, size: int = 34, color: str = "white", x: str = "(w-text_w)/2", y: str = "h*0.12", extra: str = "") -> str:
     safe = _escape_drawtext(text[:70])
-    return f"drawtext=text='{safe}':fontcolor={color}:fontsize={size}:borderw=2:bordercolor=black@0.65:x={x}:y={y}{extra}"
+    font = _drawtext_fontfile()
+    font_part = ""
+    if font:
+        escaped = font.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+        font_part = f"fontfile='{escaped}':"
+    return f"drawtext={font_part}text='{safe}':fontcolor={color}:fontsize={size}:borderw=2:bordercolor=black@0.65:x={x}:y={y}{extra}"
 
 
 def _pick_motion(effects: set[str], profile: dict[str, Any]) -> str | None:
@@ -289,6 +315,12 @@ def render_video(
                     )
                     if filt:
                         chain.append(filt)
+                        # The rig's zoom changes frame dimensions every frame;
+                        # normalise back to the export size before drawtext.
+                        chain.append(
+                            f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+                            f"crop={width}:{height},setsar=1"
+                        )
                 except Exception:
                     pass
 

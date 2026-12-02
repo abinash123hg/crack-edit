@@ -27,6 +27,14 @@ document.querySelectorAll("[data-prompt]").forEach((button) =>
 $("wmPreset").addEventListener("change", () => {
   $("wmBrand").value = $("wmPreset").value;
 });
+$("punchIntensity").addEventListener("input", () => {
+  $("punchValue").textContent = Number($("punchIntensity").value).toFixed(1);
+  latestPlan = null; latestJobId = null;
+});
+["nichePreset", "cutoutMode", "safeZone", "quality", "hardwareAccel", "reframe", "proxyPreview"].forEach((id) => {
+  const el = $(id);
+  if (el) el.addEventListener("change", () => { latestPlan = null; latestJobId = null; });
+});
 
 function setStatus(message, type = "") {
   $("status").textContent = message;
@@ -45,6 +53,15 @@ function editKey() {
     videoText: $("videoText").value,
     textTemplate: $("textTemplate").value,
     performanceMode: $("perfMode").value,
+    niche: $("nichePreset").value,
+    cutoutMode: $("cutoutMode").value,
+    punch: $("punchIntensity").value,
+    safeZone: $("safeZone").value,
+    reframe: $("reframe").checked,
+    quality: $("quality").value,
+    hardwareAccel: $("hardwareAccel").value,
+    proxyPreview: $("proxyPreview").checked,
+    textBehind: $("enableTextBehind").checked,
   });
 }
 function formData(reuseAnalysis = false) {
@@ -77,6 +94,18 @@ function formData(reuseAnalysis = false) {
   data.append("text_placement", $("textPlacement").value || "center_3d");
   data.append("sync_text_to_beats", $("syncTextToBeats").checked ? "true" : "false");
 
+  data.append("style", $("nichePreset").value || "");
+  data.append("niche", $("nichePreset").value || "");
+  data.append("cutout_mode", $("cutoutMode").value || "auto");
+  data.append("punch_intensity", $("punchIntensity").value || "1");
+  data.append("safe_zone_preset", $("safeZone").value || "standard");
+  data.append("reframe", $("reframe").checked ? "true" : "false");
+  data.append("quality", $("quality").value || "auto");
+  data.append("hardware_accel", $("hardwareAccel").value === "true" ? "true" : "false");
+  data.append("proxy", $("proxyPreview").checked ? "true" : "false");
+  data.append("enable_text_behind", $("enableTextBehind").checked ? "true" : "false");
+  data.append("behind_text", $("behindText").value || "UNSTOPPABLE");
+
   return data;
 }
 async function request(url, data) {
@@ -98,11 +127,14 @@ $("analyze").addEventListener("click", async () => {
     const result = await request("/api/analyze", formData());
     latestPlan = editKey() === submittedKey ? result.plan : null;
     latestJobId = latestPlan ? result.job_id : null;
-    $("plan").textContent = JSON.stringify({source: result.source, bpm: result.bpm_estimate, confidence: result.beat_confidence, plan: result.plan}, null, 2);
+    $("plan").textContent = JSON.stringify({style: result.style, source: result.source, bpm: result.bpm_estimate, confidence: result.beat_confidence, retention: result.retention, plan: result.plan}, null, 2);
     $("beatCount").textContent = (result.source?.clip_count || 0) + " CLIPS · " +
       result.beat_markers.length + " BEATS" + (result.bpm_estimate ? " · ~" + result.bpm_estimate + " BPM" : "");
     if (latestPlan) {
-      setStatus("Timeline ready. Clip boundaries are " + (result.source?.beat_synced ? "snapped to the music beat." : "not beat-snapped (BPM unavailable)."), "ok");
+      const retention = result.retention || {};
+      setStatus("Timeline ready · " + (result.style || "auto style") +
+        " · hook " + (retention.hook_time ?? "?") + "s · first cut " +
+        (retention.first_cut ?? "?") + "s · longest shot " + (retention.longest_shot ?? "?") + "s", "ok");
     } else {
       setStatus("Your media or prompt changed during analysis. Analyse again before using that timeline.", "error");
     }
@@ -119,10 +151,12 @@ $("render").addEventListener("click", async () => {
     const result = await request("/api/render", data);
     $("download").href = result.download_url;
     $("download").classList.remove("hidden");
-    $("plan").textContent = JSON.stringify({source: result.source, performance: result.performance, speed_ramp: result.speed_ramp, audio_mix: result.audio_mix, quality_check: result.quality_check, studio: result.studio, text: result.text_template, plan: result.plan}, null, 2);
+    $("plan").textContent = JSON.stringify({source: result.source, performance: result.performance, speed_ramp: result.speed_ramp, audio_mix: result.audio_mix, quality_check: result.quality_check, qa_report: result.qa_report, studio: result.studio, text: result.text_template, plan: result.plan}, null, 2);
     const qc = result.quality_check?.status || "QC unavailable";
+    const qa = result.qa_report?.status || "QA unavailable";
     setStatus("Export ready · " + (result.size_bytes / 1024 / 1024).toFixed(1) +
-      " MB · " + (result.performance?.label || "CPU") + " · QC " + qc, "ok");
+      " MB · " + (result.performance?.encoder || result.performance?.label || "CPU") +
+      " · QC " + qc + " · QA " + qa, qa === "FAIL" ? "error" : "ok");
   } catch (error) { setStatus(error.message, "error"); }
   finally { $("render").disabled = false; $("analyze").disabled = false; }
 });

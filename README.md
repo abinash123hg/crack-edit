@@ -117,6 +117,7 @@ python -m pip install -r requirements-pro.txt
 | GET | `/api/profile?mode=auto` | Hardware profile (`auto`, `ultra_low`, `student`, `high`) |
 | POST | `/api/analyze` | Upload media, estimate beats, build plan, return reusable `job_id` |
 | POST | `/api/render` | Render from analysis `job_id` + plan (or upload media directly) |
+| GET | `/api/presets` | Niche presets, cutout modes, quality options, grade looks, safe-zone presets |
 | GET | `/api/download/{job_id}` | Download completed MP4 |
 
 Analysis jobs are temporary (cleaned after ~30 min; work dir keeps ≤ 10 jobs). The browser reuses the analysis job so clips are not re-uploaded for render.

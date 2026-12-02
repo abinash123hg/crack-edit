@@ -9,7 +9,7 @@
 <body>
   <main class="shell">
     <header class="top">
-      <div class="brand"><span class="mark">CE</span><div><b>CRACK EDIT</b><small>STUDIO · 480–1080p · CPU · v0.9.3</small></div></div>
+      <div class="brand"><span class="mark">CE</span><div><b>CRACK EDIT</b><small>STUDIO · 480–1080p · CPU · v0.9.4</small></div></div>
       <span class="pill"><i></i> LOCAL ONLY</span>
     </header>
     <section class="hero">
@@ -51,6 +51,34 @@
 
       <div class="studio-grid">
         <label class="studio-field">
+          <span>Niche Preset</span>
+          <select id="nichePreset">
+            <option value="">Auto (from prompt)</option>
+            <option value="velocity_punch">Velocity Punch</option>
+            <option value="docu_storytelling">Docu Storytelling</option>
+            <option value="saas_motion">SaaS Motion</option>
+            <option value="anime_amv">Anime AMV</option>
+            <option value="cinematic_luxury">Cinematic Luxury</option>
+          </select>
+        </label>
+        <label class="studio-field">
+          <span>Cutout Mode</span>
+          <select id="cutoutMode">
+            <option value="auto">Auto (MediaPipe / contour)</option>
+            <option value="contour">OpenCV contour</option>
+            <option value="mediapipe">MediaPipe</option>
+            <option value="chroma">Chroma key</option>
+            <option value="none">No cutout</option>
+          </select>
+        </label>
+        <label class="studio-field">
+          <span>Safe Zone</span>
+          <select id="safeZone">
+            <option value="standard">Standard (14% / 22%)</option>
+            <option value="compact">Compact (10% / 16%)</option>
+          </select>
+        </label>
+        <label class="studio-field">
           <span>Watermark Brand</span>
           <input id="wmBrand" type="text" value="EMERALD PULSE" placeholder="Brand name">
         </label>
@@ -88,7 +116,12 @@
         <label><input id="enableBezierRamp" type="checkbox" checked> Bezier Optical-Flow Speed Ramp</label>
         <label><input id="enableTextBehind" type="checkbox"> AI Text Behind Subject</label>
         <label><input id="enableNeonOutline" type="checkbox" checked> Neon Subject Outline</label>
+        <label><input id="reframe" type="checkbox" checked> Auto portrait reframe (face-aware)</label>
       </div>
+      <label class="studio-field" style="margin-top:8px">
+        <span>Punch Intensity: <output id="punchValue">1.0</output>×</span>
+        <input id="punchIntensity" type="range" min="0" max="2" step="0.1" value="1">
+      </label>
       <label class="studio-field" style="margin-top:8px">
         <span>Text Behind Subject (legacy)</span>
         <input id="behindText" type="text" value="UNSTOPPABLE" placeholder="Text to place behind subject">
@@ -136,6 +169,29 @@
         <option value="student">Student Laptop (720p)</option>
         <option value="high">High-Power Laptop (1080p)</option>
       </select>
+      <div class="studio-grid" style="margin-top:10px">
+        <label class="studio-field">
+          <span>Export Quality</span>
+          <select id="quality">
+            <option value="auto">Auto (from profile)</option>
+            <option value="1080p60">1080×1920 · 60 fps</option>
+            <option value="1080p30">1080×1920 · 30 fps</option>
+            <option value="720p">720×1280 · 30 fps</option>
+            <option value="480p">480×854 · 24 fps</option>
+            <option value="proxy">Proxy preview (540×960)</option>
+          </select>
+        </label>
+        <label class="studio-field">
+          <span>Encoder</span>
+          <select id="hardwareAccel">
+            <option value="true">Hardware first, CPU fallback</option>
+            <option value="false">CPU only (libx264)</option>
+          </select>
+        </label>
+      </div>
+      <div class="studio-toggles">
+        <label><input id="proxyPreview" type="checkbox"> Fast proxy preview (no QA delivery)</label>
+      </div>
       <div class="caption-options">
         <label><input id="captions" type="checkbox"> Generate auto-captions (uses extra RAM)</label>
         <select id="captionLanguage" aria-label="Caption language"><option value="auto">Auto detect</option><option value="hi">Hindi</option><option value="en">English</option></select>
@@ -148,7 +204,7 @@
       <pre id="plan">Your clip order, beat estimate and edit settings will appear here.</pre>
       <a id="download" class="download hidden" href="#">Download MP4 export ↗</a>
     </section>
-    <footer>CRACK EDIT · PRIVATE · CPU + FFMPEG · STUDIO VIRAL + 3D TYPE <span>v0.9.3</span></footer>
+    <footer>CRACK EDIT · PRIVATE · CPU + FFMPEG · STUDIO VIRAL + 3D TYPE <span>v0.9.4</span></footer>
   </main>
   <script src="/static/app.js"></script>
 </body>

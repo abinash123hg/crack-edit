@@ -74,9 +74,9 @@ def build_ae_camera_rig_filter(
         shake_y = f"{shake_intensity} * {exp_decay} * sin({omega_d} * t)"
 
     # Scale slightly up before crop so camera shake never reveals black edges
-    scale_part = f"scale=iw*({zoom_expr})*1.06:ih*({zoom_expr})*1.06:flags=lanczos,"
-    crop_part = f"crop=iw/1.06:ih/1.06:"
-    shake_part = f"(iw-ow)/2+({shake_x}):(ih-oh)/2+({shake_y})"
+    scale_part = f"scale=iw*({zoom_expr})*1.06:ih*({zoom_expr})*1.06:flags=lanczos:eval=frame,"
+    crop_part = "crop=iw/1.06:ih/1.06:"
+    shake_part = f"'(iw-ow)/2+({shake_x})':'(ih-oh)/2+({shake_y})'"
 
     # ---- Optional optical flow minterpolate for slow-motion segments ----
     if enable_optical_flow:

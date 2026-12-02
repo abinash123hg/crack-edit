@@ -48,8 +48,8 @@ Analysis jobs are temporary. They are cleaned up after 30 minutes, and the work 
 
 ## API
 
-- POST /api/analyze: multipart fields clips (3–12 files) and audio, plus optional prompt and performance_mode. The API also accepts a single video.
-- POST /api/render: optional job_id and plan to reuse analysis; otherwise source media can be uploaded directly. Other fields include prompt, performance_mode, voiceover, captions, caption_language, text settings and masking settings.
+- POST /api/analyze: multipart fields clips (3–12 files) and audio, plus optional prompt and performance_mode. The API also accepts a single video. Optional studio fields: style/niche/preset (niche preset id), cutout_mode (auto/mediapipe/contour/chroma/none), punch_intensity (0–2), safe_zone_preset (standard/compact), reframe (bool), watermark_brand, watermark_style, camera_mode, behind_text, enable_text_behind and quality. The response includes the plan, retention targets, beat markers, niche parameters and the list of supported presets.
+- POST /api/render: optional job_id and plan to reuse analysis; otherwise source media can be uploaded directly. Other fields include prompt, performance_mode, voiceover, captions, caption_language, text settings, masking settings and the same studio fields as analyse, plus hardware_accel, proxy and output_fps. The response includes encoder/fallback details, reframe mode, cutout result, audio mix, quality check and the QA gate report (written to qa_report.json).
 - GET /api/download/{job_id}: download a completed export.
 - GET /api/health and GET /api/profile: runtime diagnostics and hardware profile.
 
