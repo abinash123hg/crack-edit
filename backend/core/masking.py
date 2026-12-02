@@ -12,8 +12,9 @@ import numpy as np
 
 try:
     import mediapipe as mp
-    HAS_MEDIAPIPE = True
-except ImportError:
+    # Newer mediapipe wheels dropped the legacy `solutions` API; treat those as unavailable.
+    HAS_MEDIAPIPE = hasattr(mp, "solutions")
+except Exception:
     HAS_MEDIAPIPE = False
 
 
@@ -23,6 +24,7 @@ def render_text_behind_subject(
     behind_text: str = "UNSTOPPABLE",
     add_neon_outline: bool = True,
     model_selection: int = 1,
+    use_fallback: bool = True,
 ) -> dict[str, Any]:
     """
     Isolates person with MediaPipe, draws chromatic text on background,
@@ -35,8 +37,7 @@ def render_text_behind_subject(
             # Process video with the mask (simplified version)
             import cv2
             import numpy as np
-            from pathlib import Path
-            
+
             input_video = Path(input_video)
             output_video = Path(output_video)
             
