@@ -8,7 +8,10 @@ from .media import MediaError, probe, require_binary, run
 
 
 def _smooth_speed(keyframes: list[dict[str, float]], position: float) -> float:
-    """Interpolate speed with smoothstep easing between timeline keyframes."""
+    """Interpolate speed with smoothstep easing between timeline keyframes.
+
+    Preserved from original implementation – kept for backward compatibility.
+    """
     if position <= keyframes[0]["time"]:
         return float(keyframes[0]["speed"])
     if position >= keyframes[-1]["time"]:
@@ -22,15 +25,84 @@ def _smooth_speed(keyframes: list[dict[str, float]], position: float) -> float:
     return float(keyframes[-1]["speed"])
 
 
-def _speed_time_expression(keyframes: list[dict[str, float]], duration: float) -> tuple[str, float]:
-    """Build an integrated, piecewise-linear speed curve for FFmpeg setpts."""
+def cubic_bezier_ease(t: float, p1x: float = 0.16, p1y: float = 1.0, p2x: float = 0.3, p2y: float = 1.0) -> float:
+    """Ease a normalized time fraction using a cubic‑bezier curve.
+
+    The default parameters [0.16, 1, 0.3, 1] match After Effects' default
+    Easy-Ease curve, providing a slight overshoot before settling.
+    """
+    t = max(0.0, min(1.0, t))
+    # Bernstein polynomial form for cubic bezier with P0=(0,0), P1=(p1x,p1y), P2=(p2x,p2y), P3=(1,1)
+    bx = 3.0 * (1.0 - t) ** 2 * t * p1x + 3.0 * (1.0 - t) * t ** 2 * p2x + t ** 3
+    by = 3.0 * (1.0 - t) ** 2 * t * p1y + 3.0 * (1.0 - t) * t ** 2 * p2y + t ** 3
+    return by / max(1e-9, bx)
+
+
+def damped_harmonic_ease(t: float, omega: float = 3.0, zeta: float = 0.5) -> float:
+    """Damped harmonic oscillator – overshoot and settle behavior.
+
+    Simulates a physical spring‑mass system. Useful for velocity ramps that
+    need to "bounce" slightly before settling (high‑energy reels, automotive).
+    """
+    if zeta >= 1.0:
+        return 1.0 - math.exp(-omega * t)
+    omega_d = omega * math.sqrt(1.0 - zeta * zeta)
+    exp_term = math.exp(-zeta * omega * t)
+    return 1.0 - exp_term * (math.cos(omega_d * t) + (zeta / math.sqrt(1.0 - zeta * zeta)) * math.sin(omega_d * t))
+
+
+def _bezier_speed(keyframes: list[dict[str, float]], position: float, curve: tuple[float, float, float, float] = (0.16, 1.0, 0.3, 1.0)) -> float:
+    """Interpolate speed using a cubic‑bezier curve per keyframe‑segment."""
+    if position <= keyframes[0]["time"]:
+        return float(keyframes[0]["speed"])
+    if position >= keyframes[-1]["time"]:
+        return float(keyframes[-1]["speed"])
+    for left, right in zip(keyframes, keyframes[1:]):
+        if left["time"] <= position <= right["time"]:
+            span = right["time"] - left["time"]
+            t = (position - left["time"]) / span
+            eased = cubic_bezier_ease(t, curve[0], curve[1], curve[2], curve[3])
+            return float(left["speed"]) + (float(right["speed"]) - float(left["speed"])) * eased
+    return float(keyframes[-1]["speed"])
+
+
+def _damped_speed(keyframes: list[dict[str, float]], position: float) -> float:
+    """Interpolate speed using damped harmonic easing for overshoot/settle."""
+    if position <= keyframes[0]["time"]:
+        return float(keyframes[0]["speed"])
+    if position >= keyframes[-1]["time"]:
+        return float(keyframes[-1]["speed"])
+    for left, right in zip(keyframes, keyframes[1:]):
+        if left["time"] <= position <= right["time"]:
+            span = right["time"] - left["time"]
+            t = (position - left["time"]) / span
+            eased = damped_harmonic_ease(t)
+            return float(left["speed"]) + (float(right["speed"]) - float(left["speed"])) * eased
+    return float(keyframes[-1]["speed"])
+
+
+def _speed_time_expression(
+    keyframes: list[dict[str, float]], duration: float, style: str = "smoothstep"
+) -> tuple[str, float]:
+    """Build an integrated, piecewise-linear speed curve for FFmpeg setpts.
+
+    Returns (expression, warped_duration) where *style* selects the easing:
+      - "smoothstep" – original FFmpeg smoothstep (backward compatible)
+      - "bezier"     – cubic‑bezier [0.16,1,0.3,1] cinematic easing
+      - "damped"     – damped harmonic overshoot/settle
+    """
     sampled: list[tuple[float, float]] = []
     subdivisions = 8
     for left, right in zip(keyframes, keyframes[1:]):
         for step in range(subdivisions):
             position = left["time"] + (right["time"] - left["time"]) * step / subdivisions
-            sampled.append((position * duration, _smooth_speed(keyframes, position)))
-    sampled.append((duration, _smooth_speed(keyframes, 1.0)))
+            if style == "bezier":
+                sampled.append((position * duration, _bezier_speed(keyframes, position * duration)))
+            elif style == "damped":
+                sampled.append((position * duration, _damped_speed(keyframes, position * duration)))
+            else:
+                sampled.append((position * duration, _smooth_speed(keyframes, position)))
+    sampled.append((duration, _smooth_speed(keyframes, 1.0) if style != "damped" else _damped_speed(keyframes, 1.0)))
 
     cumulative = 0.0
     intervals: list[tuple[float, float, float, float, float]] = []
@@ -57,16 +129,30 @@ def _speed_time_expression(keyframes: list[dict[str, float]], duration: float) -
     return expression, cumulative
 
 
-def apply_speed_ramp(video_path: Path, ramp: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
-    """Apply a smooth keyframe-driven variable-speed curve without buffering split clips."""
+def apply_speed_ramp(
+    video_path: Path,
+    ramp: dict[str, Any],
+    profile: dict[str, Any],
+    *,
+    easing: str = "smoothstep",
+    enable_optical_flow: bool = True,
+    motion_blur: bool = True,
+) -> dict[str, Any]:
+    """Apply a smooth keyframe-driven variable-speed curve."""
     if not ramp or not ramp.get("enabled"):
         return {"enabled": False}
     info = probe(video_path)
     duration = float(info["duration"])
     fps = int(profile["fps"])
-    expression, warped_duration = _speed_time_expression(ramp["keyframes"], duration)
+    expression, warped_duration = _speed_time_expression(ramp["keyframes"], duration, style=easing)
     duration_scale = duration / warped_duration
-    filter_graph = f"setpts='{expression}*{duration_scale:.12f}/TB',fps={fps}"
+    filter_parts: list[str] = [f"setpts='{expression}*{duration_scale:.12f}/TB'"]
+    if enable_optical_flow:
+        filter_parts.append("minterpolate=fps=30:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1")
+    if motion_blur:
+        filter_parts.append("tmix=frames=2:weights='1 0.35'")
+
+    filter_graph = ",".join(filter_parts) + f",fps={fps}"
 
     require_binary("ffmpeg")
     temp = video_path.with_name(video_path.stem + ".speed-tmp.mp4")
@@ -88,14 +174,95 @@ def apply_speed_ramp(video_path: Path, ramp: dict[str, Any], profile: dict[str, 
     return {
         "enabled": True,
         "keyframes": ramp["keyframes"],
-        "easing": "smoothstep",
+        "easing": easing,
         "curve_samples_per_keyframe_interval": 8,
         "duration_preserved": True,
+        "optical_flow": enable_optical_flow,
+        "motion_blur": motion_blur,
     }
 
 
 # ---------------------------------------------------------------------------
-# NEW: True AE-style Bezier S-Curve + Optical Flow helpers (additive)
+# NEW: BEAT‑SYNCED SPEED RAMP – auto‑generate keyframes from audio onsets
+# ---------------------------------------------------------------------------
+
+def generate_beat_synced_keyframes(
+    beat_times: Sequence[float],
+    duration: float,
+    fast_speed: float = 2.4,
+    slow_speed: float = 0.40,
+    ramp_duration_ratio: float = 0.25,
+) -> dict[str, Any]:
+    """Generate speed-ramp keyframes that peak at each detected beat.
+
+    For every beat, the speed ramps UP to `fast_speed` in a short window
+    (≈ ramp_duration_ratio of the clip), then settles back toward 1.0x.
+    This creates a "music-video" style where every beat has a velocity peak.
+
+    Returns a keyframe dict compatible with apply_speed_ramp() and the
+    planner's edit‑plan format.
+    """
+    beat_times = sorted(float(b) for b in beat_times if 0 <= float(b) < duration)
+    if not beat_times:
+        return {
+            "enabled": True,
+            "keyframes": [
+                {"time": 0.0, "speed": 1.0},
+                {"time": 0.28, "speed": fast_speed},
+                {"time": 0.58, "speed": slow_speed},
+                {"time": 0.74, "speed": 1.0},
+                {"time": 1.0, "speed": 1.0},
+            ],
+        }
+
+    keyframes: list[dict[str, float]] = [{"time": 0.0, "speed": 1.0}]
+    for i, beat in enumerate(beat_times):
+        ramp_start = max(0.0, beat - ramp_duration_ratio)
+        keyframes.append({"time": ramp_start, "speed": fast_speed})
+        ramp_end = min(beat + ramp_duration_ratio, duration)
+        keyframes.append({"time": ramp_end, "speed": 1.0})
+
+    last_beat = beat_times[-1]
+    if last_beat < duration - 0.1:
+        keyframes.append({"time": duration, "speed": 1.0})
+    else:
+        if keyframes[-1]["time"] < 1.0:
+            keyframes.append({"time": 1.0, "speed": 1.0})
+
+    keyframes.sort(key=lambda k: k["time"])
+    deduped: list[dict[str, float]] = []
+    for kf in keyframes:
+        if not deduped or deduped[-1]["time"] != kf["time"]:
+            deduped.append(kf)
+    if deduped[0]["time"] != 0.0:
+        deduped.insert(0, {"time": 0.0, "speed": 1.0})
+    if deduped[-1]["time"] != 1.0:
+        deduped[-1]["time"] = 1.0
+
+    return {"enabled": True, "keyframes": deduped}
+
+
+# ---------------------------------------------------------------------------
+# NEW: PICK EASING STYLE FROM PROFILE / PROMPT
+# ---------------------------------------------------------------------------
+
+def picking_easing_from_profile(profile: dict[str, Any], prompt: str | None = None) -> str:
+    """Select easing style based on the active performance profile and prompt keywords.
+
+    - High‑Power (1080p 30fps) + words like "cinematic", "documentary" → "bezier"
+    - Student / Low‑RAM + default → "smoothstep" (original behavior, fastest)
+    - Fast / energetic prompts + "beat", "reel", "velocity" → "damped" (overshoot)
+    - Explicit prompt override wins if recognized
+    """
+    if prompt and any(w in prompt.lower() for w in ("beat", "reel", "velocity", "high‑energy", "automotive", "speed ramping")):
+        return "damped"
+    if profile.get("mode") == "high" or (prompt and any(w in prompt.lower() for w in ("cinematic", "documentary", "film"))):
+        return "bezier"
+    return "smoothstep"
+
+
+# ---------------------------------------------------------------------------
+# ORIGINAL generate_bezier_speed_ramp_filter kept as thin wrapper
 # ---------------------------------------------------------------------------
 
 def cubic_bezier_ease(t: float) -> float:
@@ -144,3 +311,15 @@ def generate_bezier_speed_ramp_filter(
     filters.append("tmix=frames=2:weights='1 0.35'")
 
     return ",".join(filters)
+
+
+__all__ = [
+    "_smooth_speed",
+    "_speed_time_expression",
+    "apply_speed_ramp",
+    "generate_bezier_speed_ramp_filter",
+    "generate_beat_synced_keyframes",
+    "cubic_bezier_ease",
+    "cubic_bezier_ease",  # explicit repeat for import *
+    "picking_easing_from_profile",
+]
