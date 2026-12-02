@@ -25,17 +25,34 @@ def _smooth_speed(keyframes: list[dict[str, float]], position: float) -> float:
     return float(keyframes[-1]["speed"])
 
 
-def cubic_bezier_ease(t: float, p1x: float = 0.16, p1y: float = 1.0, p2x: float = 0.3, p2y: float = 1.0) -> float:
-    """Ease a normalized time fraction using a cubic‑bezier curve.
+def cubic_bezier_curve(t: float, p1x: float = 0.16, p1y: float = 1.0, p2x: float = 0.3, p2y: float = 1.0) -> float:
+    """Evaluate a cubic-bezier easing curve as y for a given x (time fraction).
 
-    The default parameters [0.16, 1, 0.3, 1] match After Effects' default
-    Easy-Ease curve, providing a slight overshoot before settling.
+    P0=(0,0) and P3=(1,1); (p1x,p1y) and (p2x,p2y) are the two control points.
+    Uses a bisection solve for x(s)=t, then returns y(s).  This is a real
+    cubic-bezier ease, unlike the simpler smoothstep ``cubic_bezier_ease``.
     """
     t = max(0.0, min(1.0, t))
-    # Bernstein polynomial form for cubic bezier with P0=(0,0), P1=(p1x,p1y), P2=(p2x,p2y), P3=(1,1)
-    bx = 3.0 * (1.0 - t) ** 2 * t * p1x + 3.0 * (1.0 - t) * t ** 2 * p2x + t ** 3
-    by = 3.0 * (1.0 - t) ** 2 * t * p1y + 3.0 * (1.0 - t) * t ** 2 * p2y + t ** 3
-    return by / max(1e-9, bx)
+    if t <= 0.0:
+        return 0.0
+    if t >= 1.0:
+        return 1.0
+
+    def x_at(s: float) -> float:
+        return 3.0 * (1.0 - s) ** 2 * s * p1x + 3.0 * (1.0 - s) * s ** 2 * p2x + s ** 3
+
+    def y_at(s: float) -> float:
+        return 3.0 * (1.0 - s) ** 2 * s * p1y + 3.0 * (1.0 - s) * s ** 2 * p2y + s ** 3
+
+    lo, hi = 0.0, 1.0
+    for _ in range(40):
+        mid = (lo + hi) * 0.5
+        if x_at(mid) < t:
+            lo = mid
+        else:
+            hi = mid
+    return y_at((lo + hi) * 0.5)
+
 
 
 def damped_harmonic_ease(t: float, omega: float = 3.0, zeta: float = 0.5) -> float:
@@ -61,7 +78,7 @@ def _bezier_speed(keyframes: list[dict[str, float]], position: float, curve: tup
         if left["time"] <= position <= right["time"]:
             span = right["time"] - left["time"]
             t = (position - left["time"]) / span
-            eased = cubic_bezier_ease(t, curve[0], curve[1], curve[2], curve[3])
+            eased = cubic_bezier_curve(t, curve[0], curve[1], curve[2], curve[3])
             return float(left["speed"]) + (float(right["speed"]) - float(left["speed"])) * eased
     return float(keyframes[-1]["speed"])
 
@@ -97,9 +114,9 @@ def _speed_time_expression(
         for step in range(subdivisions):
             position = left["time"] + (right["time"] - left["time"]) * step / subdivisions
             if style == "bezier":
-                sampled.append((position * duration, _bezier_speed(keyframes, position * duration)))
+                sampled.append((position * duration, _bezier_speed(keyframes, position)))
             elif style == "damped":
-                sampled.append((position * duration, _damped_speed(keyframes, position * duration)))
+                sampled.append((position * duration, _damped_speed(keyframes, position)))
             else:
                 sampled.append((position * duration, _smooth_speed(keyframes, position)))
     sampled.append((duration, _smooth_speed(keyframes, 1.0) if style != "damped" else _damped_speed(keyframes, 1.0)))
@@ -320,6 +337,7 @@ __all__ = [
     "generate_bezier_speed_ramp_filter",
     "generate_beat_synced_keyframes",
     "cubic_bezier_ease",
-    "cubic_bezier_ease",  # explicit repeat for import *
+    "cubic_bezier_curve",
+    "damped_harmonic_ease",
     "picking_easing_from_profile",
 ]
