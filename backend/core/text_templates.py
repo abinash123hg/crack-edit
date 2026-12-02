@@ -76,8 +76,10 @@ SKIN_TONE_COLORS = {"0xFFDAB9", "0xFFE4C4", "0xFAEBD7", "0xFFE4B5", "0xFFEFD5", 
 PLACEMENTS = {
     "center_3d": {"x": "(w-text_w)/2", "y": "(h-text_h)/2"},
     "behind_subject": {"x": "(w-text_w)/2", "y": "h*0.36"},
-    "lower_third_royal": {"x": "(w-text_w)/2", "y": "h*0.78"},
-    "top_header": {"x": "(w-text_w)/2", "y": "h*0.12"},
+    # Keep the lower third above the bottom 22 % safe-zone boundary.
+    "lower_third_royal": {"x": "(w-text_w)/2", "y": "h*0.72"},
+    # Keep the header below the top 14 % safe-zone boundary.
+    "top_header": {"x": "(w-text_w)/2", "y": "h*0.16"},
 }
 
 
@@ -169,7 +171,7 @@ def build_text_filtergraph(
     safe = _escape(text[:80])
     fontsize = "h*0.07"
     if style in ("editorial_serif", "glass_card"):
-        fontsize = "h*0.055"
+        fontsize = "h*0.06"
     if style == "kinetic_bounce":
         fontsize = "h*0.08"
 
@@ -268,9 +270,30 @@ def check_contrast(primary_hex: str, bg_hex: str = "0x000000") -> float:
     return (l2 + 0.05) / (l1 + 0.05)
 
 
+def _parse_hex(color_hex: str) -> tuple[int, int, int] | None:
+    try:
+        value = color_hex.replace("0x", "").replace("0X", "").replace("#", "")
+        value = value[-6:]
+        return (int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16))
+    except Exception:
+        return None
+
+
 def is_skin_tone(color_hex: str) -> bool:
-    """Check if a color is approximately skin-toned (should be avoided for text)."""
-    return color_hex.upper() in SKIN_TONE_COLORS
+    """Check if a colour is approximately skin-toned (avoid for text)."""
+    normalized = {c.replace("0x", "0X").upper() for c in SKIN_TONE_COLORS}
+    if color_hex.replace("0x", "0X").upper() in normalized:
+        return True
+    rgb = _parse_hex(color_hex)
+    if rgb is None:
+        return False
+    r, g, b = rgb
+    # Common RGB skin-tone heuristic plus a warm-hue range.
+    if r > 95 and g > 40 and b > 20 and (max(rgb) - min(rgb)) > 15 and abs(r - g) > 15 and r > g and r > b:
+        return True
+    if r > 180 and 120 <= g <= 230 and 90 <= b <= 210 and r >= g >= b:
+        return True
+    return False
 
 
 def get_safe_zone_y(preset: str = "standard", height: int = 1920) -> tuple[float, float]:
@@ -281,20 +304,100 @@ def get_safe_zone_y(preset: str = "standard", height: int = 1920) -> tuple[float
     return (top, bottom)
 
 
-def __all__() -> list[str]:
-    return [
-        "TEMPLATES",
-        "PLACEMENTS",
-        "SAFE_ZONE_STANDARD",
-        "SAFE_ZONE_COMPACT",
-        "SKIN_TONE_COLORS",
-        "_escape",
-        "_split_words",
-        "_word_timings",
-        "build_text_filtergraph",
-        "list_templates",
-        "needs_subject_mask",
-        "check_contrast",
-        "is_skin_tone",
-        "get_safe_zone_y",
-    ]
+def get_safe_zone(preset: str = "standard") -> dict[str, float]:
+    """Return the configured safe-zone margins as fractions."""
+    return dict(SAFE_ZONE_STANDARD if preset == "standard" else SAFE_ZONE_COMPACT)
+
+
+def placement_y(placement: str, height: int = 1920) -> float:
+    """Resolve a placement name to an approximate top-of-text y in pixels."""
+    mapping = {
+        "center_3d": 0.46,
+        "behind_subject": 0.36,
+        "lower_third_royal": 0.72,
+        "top_header": 0.16,
+    }
+    return float(height) * mapping.get(placement, 0.46)
+
+
+def safe_zone_violations(
+    y: float,
+    height: int = 1920,
+    preset: str = "standard",
+    text_height: float = 0.0,
+) -> list[str]:
+    """Return a list of safe-zone violations for a text box top edge."""
+    zone = get_safe_zone(preset)
+    top_limit = height * zone["top_pct"]
+    bottom_limit = height * (1.0 - zone["bottom_pct"])
+    issues: list[str] = []
+    if y < top_limit:
+        issues.append("text overlaps the top safe-zone margin")
+    if y + text_height > bottom_limit:
+        issues.append("text overlaps the bottom safe-zone margin")
+    return issues
+
+
+def check_text_layout(
+    text: str,
+    template_id: str = "royal_gold",
+    placement: str = "center_3d",
+    *,
+    height: int = 1920,
+    preset: str = "standard",
+    background_hex: str = "0x000000",
+    min_contrast: float = 4.5,
+) -> dict[str, object]:
+    """Validate safe zone, contrast and skin-tone avoidance for a text layer."""
+    tpl = TEMPLATES.get(template_id, TEMPLATES["royal_gold"])
+    primary = str(tpl.get("primary", "0xFFFFFF"))
+    ratio = check_contrast(primary, background_hex)
+    font_fraction = 0.07
+    if tpl.get("style") in ("editorial_serif", "glass_card"):
+        font_fraction = 0.06
+    text_height = float(height) * font_fraction
+    y = placement_y(placement, height)
+    issues = safe_zone_violations(y, height, preset, text_height)
+    skin_safe = not is_skin_tone(primary)
+    contrast_ok = ratio >= min_contrast
+    if not contrast_ok:
+        issues.append(f"contrast {ratio:.2f} below {min_contrast:.1f}")
+    if not skin_safe:
+        issues.append("primary colour is too close to a skin tone")
+    return {
+        "text": text[:80],
+        "template_id": template_id,
+        "placement": placement,
+        "safe_zone_preset": preset,
+        "y": round(y, 1),
+        "text_height": round(text_height, 1),
+        "contrast_ratio": round(ratio, 2),
+        "contrast_ok": contrast_ok,
+        "skin_tone_safe": skin_safe,
+        "safe_zone_ok": not issues,
+        "violations": issues,
+        "min_font_fraction": 0.06,
+        "font_size_ok": font_fraction >= 0.06,
+    }
+
+
+__all__ = [
+    "TEMPLATES",
+    "PLACEMENTS",
+    "SAFE_ZONE_STANDARD",
+    "SAFE_ZONE_COMPACT",
+    "SKIN_TONE_COLORS",
+    "_escape",
+    "_split_words",
+    "_word_timings",
+    "build_text_filtergraph",
+    "list_templates",
+    "needs_subject_mask",
+    "check_contrast",
+    "is_skin_tone",
+    "get_safe_zone_y",
+    "get_safe_zone",
+    "placement_y",
+    "safe_zone_violations",
+    "check_text_layout",
+]
