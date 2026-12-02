@@ -1,6 +1,6 @@
 ---
 name: crack-edit
-description: Create and render short-form edits from user-provided video clips and music using the local CRACK EDIT application. Use when the user asks to edit footage, make Reels or Shorts, beat-sync cuts, apply creator effects, smooth speed ramps, captions, audio finishing, or export vertical MP4 video.
+description: Create and render short-form edits from user-provided video clips and music using the local CRACK EDIT application. Use when the user asks to edit footage, make Reels or Shorts, beat-sync cuts, apply creator effects, smooth speed ramps, captions, audio finishing, or export vertical MP4 video. Claude acts as an automated After Effects Creative Director supporting styles: velocity_punch, docu_storytelling, saas_motion, anime_amv, cinematic_luxury.
 ---
 
 # CRACK EDIT workflow
@@ -89,3 +89,50 @@ The separate build_master_viral_filtergraph and camera-rig/optical-flow helpers 
 - The speed ramp is an FFmpeg-rendered effect, not native After Effects keyframe automation.
 - “3D” text treatments are layered 2D typography, not a true 3D renderer.
 - It is not a full After Effects replacement. Always recommend watching the complete export before publishing.
+
+## Niche presets and Creative Director parameters
+
+Claude acts as an automated After Effects Creative Director. Supported styles and their parameters:
+
+| Style | Pacing Density | Cutout FX | Velocity Curve | Camera Impact | Typography | Sound Design | Safe‑Zone | Reframe |
+|-------|---------------|-----------|---------------|--------------|------------|-------------|-----------|---------|
+| `velocity_punch` | dense (cuts every 1–2 s) | neon/saber edge glow | aggressive (1000% spikes) | strong (scale 115‑130%, shake) | kinetic_bounce, frosted glass | risers, whooshes, impact on bass, sub‑drop | standard (14%/22%/12%) | on |
+| `docu_storytelling` | moderate (cuts every 3–4 s) | subtle glow, halation | moderate (600% spikes) | moderate (scale 105‑115%, drift) | editorial_serif, glass cards | voice‑ducking, low‑level SFX | standard | on |
+| `saas_motion` | light (cuts every 5–6 s) | none | gentle (300% spikes) | weak (scale 102‑108%) | kinetic_viral_pop, glassmorphic UI | sidechain‑ducked music, minimal SFX | standard | on |
+| `anime_amv` | very dense (cuts every 0.5–1 s) | saber, chromatic split | very aggressive (1200% spikes) | intense (scale 120‑140%, strong shake) | decode_typewriter, cyber accents | fast risers, anime‑style whooshes | compact (top‑safe only) | on |
+| `cinematic_luxury` | moderate‑sparse (cuts every 4–5 s) | halation, film grain, .cube LUT | cinematic (800% slow‑mo into 1×) | subtle (scale 103‑107%, gentle drift) | luxury_glass, serif gold | orchestral risers, sub‑drop, sidechain | standard | on |
+
+**Parameter schema Claude should use:**
+
+```json
+{
+  "style": "velocity_punch | docu_storytelling | saas_motion | anime_amv | cinematic_luxury",
+  "pacing_density": "enum: dense, moderate, light, very_dense, moderate_sparse",
+  "cutout_fx_mode": "enum: none, neon_glow, saber_glow, halftone_border, paper_tear",
+  "velocity_curve_aggressiveness": "float: 0.5 (gentle) – 2.0 (extreme), default 1.0",
+  "camera_impact_strength": "float: 0.0 – 2.0, default 1.0 (multiplies scale punch & shake)",
+  "typography_style": "enum: kinetic_bounce, editorial_serif, decode_typewriter, luxury_glass, neon_saber",
+  "sound_design_intensity": "float: 0.0 – 2.0, default 1.0 (multiplies SFX density)",
+  "safe_zone_preset": "enum: standard (14%/22%/12%), compact (top‑safe only)",
+  "reframe": "bool: true (always output 9:16), false (output source aspect)"
+}
+```
+
+**QA gate (section J) – Claude must run on every render:**
+
+- J.1 Resolution & aspect: output is 1080×1920 (high‑Power), 720×1280 (student), or 480×854 (ultra‑low). Correct reframe applied.
+- J.2 First visual hit ≤ 1.0 s and first audio hit ≤ 1.0 s from start.
+- J.3 First cut ≤ 1.5 s from start.
+- J.4 Cut‑to‑onset sync % ≥ 85% (cuts within 40 ms of an audio onset).
+- J.5 Cut‑to‑bass sync % ≥ 70% (strong bass hits carrying a visual punch).
+- J.6 Black frame count ≤ 0.5 s total; no pure black stretches > 4 frames except intentional fades.
+- J.7 Integrated loudness −14 LUFS ± 1 LU; LRA ≤ 6 LU; true‑peak ≤ −1 dBTP.
+- J.8 Text contrast & safe‑zone: no text in top 14% / bottom 22% / right 12%; minimum 6% frame height; 2 px outline + soft shadow; contrast checked against background.
+- J.9 Watermark: fixed corner, 60% opacity, inside safe zone, never moves or changes colour; auto‑moves if it overlaps a face.
+- J.10 Audio‑visual sync report included in API response (beat/bass hit timestamps, visual impact timestamps).
+
+**Post‑render verification**
+
+After download, always verify the MP4 with the QA gate (section J). If any target is missed, fix the failure before delivering the edit to the user. Report the QA findings in the API response under a new `"qa_report"` field.
+
+---
