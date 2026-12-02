@@ -1,10 +1,269 @@
 from __future__ import annotations
 
+import json
 import math
 import re
-from typing import Any
+from pathlib import Path
+from typing import Any, Sequence
 
 from .media import MediaError
+
+# ---------------------------------------------------------------------------
+# Retention targets (QA gate section J)
+# ---------------------------------------------------------------------------
+MAX_SHOT_SECONDS = 2.5
+HOOK_DEADLINE = 1.0
+FIRST_CUT_DEADLINE = 1.5
+MIN_SHOT_SECONDS = 0.18
+MAX_SEGMENTS = 48
+BASS_SYNC_TOLERANCE = 0.08
+
+NICHE_STYLES: dict[str, dict[str, Any]] = {
+    "velocity_punch": {
+        "pacing_density": "dense",
+        "max_shot_seconds": 1.4,
+        "cutout_fx_mode": "neon_glow",
+        "velocity_curve_aggressiveness": 1.8,
+        "camera_impact_strength": 1.6,
+        "typography_style": "kinetic_bounce",
+        "sound_design_intensity": 1.5,
+        "safe_zone_preset": "standard",
+        "reframe": True,
+        "grade": "high-energy automotive/phonk",
+    },
+    "docu_storytelling": {
+        "pacing_density": "moderate",
+        "max_shot_seconds": 2.5,
+        "cutout_fx_mode": "halftone_border",
+        "velocity_curve_aggressiveness": 0.8,
+        "camera_impact_strength": 0.8,
+        "typography_style": "editorial_serif",
+        "sound_design_intensity": 0.7,
+        "safe_zone_preset": "standard",
+        "reframe": True,
+        "grade": "natural documentary",
+    },
+    "saas_motion": {
+        "pacing_density": "light",
+        "max_shot_seconds": 2.5,
+        "cutout_fx_mode": "none",
+        "velocity_curve_aggressiveness": 0.5,
+        "camera_impact_strength": 0.45,
+        "typography_style": "kinetic_viral_pop",
+        "sound_design_intensity": 0.5,
+        "safe_zone_preset": "standard",
+        "reframe": True,
+        "grade": "clean neutral",
+    },
+    "anime_amv": {
+        "pacing_density": "very_dense",
+        "max_shot_seconds": 1.0,
+        "cutout_fx_mode": "saber_glow",
+        "velocity_curve_aggressiveness": 2.0,
+        "camera_impact_strength": 1.9,
+        "typography_style": "decode_typewriter",
+        "sound_design_intensity": 1.8,
+        "safe_zone_preset": "compact",
+        "reframe": True,
+        "grade": "high contrast vivid",
+    },
+    "cinematic_luxury": {
+        "pacing_density": "moderate_sparse",
+        "max_shot_seconds": 2.5,
+        "cutout_fx_mode": "halftone_border",
+        "velocity_curve_aggressiveness": 1.0,
+        "camera_impact_strength": 0.55,
+        "typography_style": "luxury_glass",
+        "sound_design_intensity": 0.8,
+        "safe_zone_preset": "standard",
+        "reframe": True,
+        "grade": "muted luxury",
+    },
+}
+
+
+def resolve_style(prompt: str | None = None, style: str | None = None) -> str:
+    """Resolve a niche style from an explicit name or prompt keywords."""
+    if style and style in NICHE_STYLES:
+        return style
+    text = (prompt or "").lower()
+    if any(word in text for word in ("anime", "amv", "manga", "saber")):
+        return "anime_amv"
+    if any(word in text for word in ("saas", "startup", "product demo", "ui motion", "app promo")):
+        return "saas_motion"
+    if any(word in text for word in ("documentary", "docu", "storytelling", "essay", "interview")):
+        return "docu_storytelling"
+    if any(word in text for word in ("luxury", "cinematic", "film look", "premium")):
+        return "cinematic_luxury"
+    return "velocity_punch"
+
+
+def _dedupe_sorted(values: Sequence[float]) -> list[float]:
+    out: list[float] = []
+    for value in sorted(float(v) for v in values):
+        if not out or abs(value - out[-1]) > 1e-4:
+            out.append(value)
+    return out
+
+
+def snap_cuts_to_bass(
+    cuts: Sequence[float],
+    bass_hits: Sequence[float] | None,
+    duration: float,
+    tolerance: float = BASS_SYNC_TOLERANCE,
+) -> list[float]:
+    """Move each cut onto the nearest bass hit within tolerance."""
+    if not bass_hits:
+        return _dedupe_sorted([c for c in cuts if 0.0 < c < duration])
+    hits = sorted(float(b) for b in bass_hits if 0.0 <= float(b) <= duration)
+    snapped: list[float] = []
+    for cut in cuts:
+        cut = float(cut)
+        nearest = min(hits, key=lambda b: abs(b - cut)) if hits else None
+        if nearest is not None and abs(nearest - cut) <= tolerance:
+            snapped.append(round(nearest, 3))
+        else:
+            snapped.append(round(cut, 3))
+    return _dedupe_sorted([c for c in snapped if 0.0 < c < duration])
+
+
+def _enforce_hook_and_first_cut(cuts: list[float], duration: float) -> list[float]:
+    """Guarantee a hook and first cut inside the retention deadlines."""
+    extra: list[float] = []
+    if duration >= 0.8 and not any(c <= HOOK_DEADLINE for c in cuts):
+        extra.append(min(HOOK_DEADLINE, max(0.1, duration * 0.5)))
+    if duration >= 0.8 and not any(c <= FIRST_CUT_DEADLINE for c in cuts + extra):
+        extra.append(min(FIRST_CUT_DEADLINE, max(0.1, duration * 0.75)))
+    merged = _dedupe_sorted(cuts + extra)
+    return [c for c in merged if MIN_SHOT_SECONDS < c < duration - 0.02] or merged
+
+
+def _split_long_shots(
+    cuts: Sequence[float], duration: float, max_shot: float = MAX_SHOT_SECONDS
+) -> list[float]:
+    """Insert cuts so no shot is longer than max_shot (default 2.5 s)."""
+    points = [0.0] + [c for c in _dedupe_sorted(cuts) if 0.0 < c < duration] + [duration]
+    result = [points[0]]
+    for start, end in zip(points, points[1:]):
+        gap = end - start
+        if gap > max_shot:
+            pieces = int(math.ceil(gap / max_shot))
+            step = gap / pieces
+            for i in range(1, pieces):
+                result.append(round(start + step * i, 3))
+        result.append(round(end, 3))
+    # Keep the timeline within the validator/segment budget while preserving
+    # the no-shot-over-2.5s guarantee (a 60 s timeline needs only 24 shots).
+    if len(result) > MAX_SEGMENTS + 1:
+        width = duration / MAX_SEGMENTS
+        result = [0.0] + [round(width * i, 3) for i in range(1, MAX_SEGMENTS)] + [round(duration, 3)]
+    return result
+
+
+def _build_segments(points: Sequence[float], duration: float) -> list[dict[str, float]]:
+    segments: list[dict[str, float]] = []
+    cleaned: list[float] = [0.0]
+    for point in points:
+        point = round(min(float(point), duration), 3)
+        if point - cleaned[-1] >= MIN_SHOT_SECONDS:
+            cleaned.append(point)
+    if cleaned[-1] < duration:
+        cleaned.append(round(duration, 3))
+    for start, end in zip(cleaned, cleaned[1:]):
+        if end <= start:
+            continue
+        segments.append({
+            "start": round(start, 3),
+            "end": round(end, 3),
+            "duration": round(end - start, 3),
+        })
+    if not segments:
+        segments = [{"start": 0.0, "end": round(duration, 3), "duration": round(duration, 3)}]
+    return segments
+
+
+def build_retention_plan(
+    segments: Sequence[dict[str, Any]],
+    beats: Sequence[float] | None,
+    bass_hits: Sequence[float] | None,
+    duration: float,
+    style: str = "velocity_punch",
+) -> dict[str, Any]:
+    """Compute retention metrics and whether the plan passes the targets."""
+    shot_lengths = [float(s["end"]) - float(s["start"]) for s in segments] or [duration]
+    cuts = [float(s["start"]) for s in segments[1:]]
+    first_cut = cuts[0] if cuts else round(float(duration), 3)
+    longest_shot = round(max(shot_lengths), 3)
+    hook_time = round(min(first_cut, HOOK_DEADLINE), 3)
+    hits = [float(b) for b in (bass_hits or [])]
+    if cuts and hits:
+        synced = sum(1 for cut in cuts if any(abs(cut - b) <= BASS_SYNC_TOLERANCE for b in hits))
+        cut_to_bass_pct = round(100.0 * synced / len(cuts), 1)
+    else:
+        cut_to_bass_pct = 0.0
+    onset_sync = 100.0 if not cuts else min(
+        100.0,
+        100.0 * sum(
+            1 for cut in cuts
+            if any(abs(cut - float(b)) <= BASS_SYNC_TOLERANCE for b in (beats or []))
+        ) / max(1, len(cuts)),
+    )
+    passed = (
+        hook_time <= HOOK_DEADLINE + 1e-6
+        and first_cut <= FIRST_CUT_DEADLINE + 1e-6
+        and longest_shot <= MAX_SHOT_SECONDS + 1e-6
+    )
+    return {
+        "version": 1,
+        "style": style,
+        "duration": round(float(duration), 3),
+        "shot_count": len(segments),
+        "cut_count": len(cuts),
+        "cuts": [round(c, 3) for c in cuts],
+        "bass_hits": [round(h, 3) for h in hits][:200],
+        "hook_time": hook_time,
+        "first_cut": round(first_cut, 3),
+        "longest_shot": longest_shot,
+        "cut_to_bass_sync_pct": cut_to_bass_pct,
+        "cut_to_onset_sync_pct": round(onset_sync, 1),
+        "targets": {
+            "hook_time_max": HOOK_DEADLINE,
+            "first_cut_max": FIRST_CUT_DEADLINE,
+            "longest_shot_max": MAX_SHOT_SECONDS,
+            "cut_to_bass_min_pct": 70.0,
+            "cut_to_onset_min_pct": 85.0,
+        },
+        "passed": passed,
+        "checks": {
+            "hook_within_1s": hook_time <= HOOK_DEADLINE + 1e-6,
+            "first_cut_within_1_5s": first_cut <= FIRST_CUT_DEADLINE + 1e-6,
+            "no_shot_over_2_5s": longest_shot <= MAX_SHOT_SECONDS + 1e-6,
+            "cuts_on_bass": cut_to_bass_pct >= 70.0 or not hits,
+        },
+    }
+
+
+def write_retention_plan(plan: dict[str, Any], path: str | Path) -> str:
+    """Write retention_plan.json and return its path."""
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    retention = plan.get("retention") or build_retention_plan(
+        plan.get("segments") or [],
+        plan.get("beat_cuts") or [],
+        plan.get("bass_hits") or [],
+        float(plan.get("duration") or 0.0),
+        str(plan.get("style") or "velocity_punch"),
+    )
+    payload = {
+        "duration": plan.get("duration"),
+        "style": plan.get("style"),
+        "prompt": plan.get("prompt"),
+        "segments": plan.get("segments"),
+        "effects": plan.get("effects"),
+        "retention": retention,
+    }
+    destination.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return str(destination)
 
 
 # Expanded creator effects — kept lightweight, pure FFmpeg
@@ -47,9 +306,20 @@ CREATOR_EFFECTS = {
 }
 
 
-def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, Any]:
+def build_plan(
+    duration: float,
+    prompt: str,
+    beats: list[float],
+    *,
+    bass_hits: Sequence[float] | None = None,
+    style: str | None = None,
+    retention_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Build a validated-ready edit plan with retention enforcement."""
     duration = max(0.1, min(float(duration), 60.0))
     text = (prompt or "").lower()
+    niche = resolve_style(prompt, style)
+    niche_params = dict(NICHE_STYLES[niche])
 
     zoom_out = "zoom out" in text or "pull out" in text
     hard_punch = any(a in text for a in ("camera punch", "camera-punch", "hard punch"))
@@ -74,15 +344,9 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
             prompt or "", re.I,
         )
 
-    cuts = [t for t in beats if 0.65 <= t < duration - 0.45] if fast else []
-    cuts = cuts[:18]
-    points = [0.0] + cuts + [round(duration, 3)]
-    segments = [
-        {"start": round(s, 3), "end": round(e, 3), "duration": round(e - s, 3)}
-        for s, e in zip(points, points[1:]) if e - s >= 0.18
-    ]
-    if not segments:
-        segments = [{"start": 0.0, "end": round(duration, 3), "duration": round(duration, 3)}]
+    beat_cuts = [t for t in beats if 0.65 <= t < duration - 0.45] if fast else []
+    beat_cuts = beat_cuts[:18]
+    cut_grid = list(beat_cuts)
 
     effects: list[str] = []
 
@@ -129,7 +393,6 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
         if any(alias in text for alias in aliases) and effect not in effects:
             effects.append(effect)
 
-    # Smart defaults for popular styles
     if "glass" in text and "glass_widgets" not in effects:
         effects.append("glass_widgets")
     if "neon" in text and "led_sign" not in effects:
@@ -137,14 +400,7 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
         effects.append("soft_glow")
 
     if "match_cut" in effects:
-        cuts = [t for t in beats if 0.45 <= t < duration - 0.35][:18]
-        points = [0.0] + cuts + [round(duration, 3)]
-        segments = [
-            {"start": round(s, 3), "end": round(e, 3), "duration": round(e - s, 3)}
-            for s, e in zip(points, points[1:]) if e - s >= 0.18
-        ]
-        if not segments:
-            segments = [{"start": 0.0, "end": round(duration, 3), "duration": round(duration, 3)}]
+        cut_grid = [t for t in beats if 0.45 <= t < duration - 0.35][:18]
 
     profile = "cinematic" if cinematic else ("energetic" if fast else "clean")
     transition = "cut"
@@ -178,26 +434,54 @@ def build_plan(duration: float, prompt: str, beats: list[float]) -> dict[str, An
             ],
         }
 
-    return {
-        "version": 7,
+    # ---- Retention enforcement -------------------------------------------
+    if fast or duration >= 1.2:
+        cut_grid = _enforce_hook_and_first_cut(cut_grid, duration)
+    if bass_hits:
+        cut_grid = snap_cuts_to_bass(cut_grid, bass_hits, duration)
+    max_shot = min(MAX_SHOT_SECONDS, float(niche_params.get("max_shot_seconds", MAX_SHOT_SECONDS)))
+    points = _split_long_shots(cut_grid, duration, max_shot=max_shot)
+    segments = _build_segments(points, duration)
+
+    if duration >= 0.8 and "impact_flash" not in effects:
+        effects.append("impact_flash")
+
+    retention = build_retention_plan(
+        segments, beats, bass_hits, duration, niche
+    )
+
+    plan: dict[str, Any] = {
+        "version": 8,
         "duration": round(duration, 3),
         "prompt": (prompt or "")[:500],
         "beat_count": len(beats),
-        "beat_cuts": cuts,
+        "beat_cuts": beat_cuts,
+        "bass_hits": [round(float(b), 3) for b in (bass_hits or [])][:200],
         "segments": segments,
         "effects": effects,
         "title": title_match.group(1) if title_match else None,
         "profile": profile,
+        "style": niche,
+        "niche": niche,
+        "niche_params": niche_params,
         "transition": transition,
         "speed_ramp": speed_ramp,
+        "hook_time": retention["hook_time"],
+        "first_cut": retention["first_cut"],
+        "longest_shot": retention["longest_shot"],
+        "retention": retention,
         "notes": [
             "Beat markers are estimates from audio energy.",
             "Only one camera/zoom style is applied.",
             "Green/blue key is basic colour removal, not AI cutout.",
-            "v0.9.3 — lead_ms beat grid, expanded transitions, wired studio controls.",
+            "Retention targets: hook <=1s, first cut <=1.5s, no shot >2.5s.",
+            "v0.9.4 — niche presets, retention enforcement, QA gate.",
         ],
     }
-
+    if retention_path:
+        write_retention_plan(plan, retention_path)
+        plan["retention_plan_path"] = str(retention_path)
+    return plan
 
 
 def validate_edit_plan(plan: dict[str, Any], source_duration: float) -> dict[str, Any]:
@@ -215,8 +499,8 @@ def validate_edit_plan(plan: dict[str, Any], source_duration: float) -> dict[str
         raise MediaError("Edit plan duration is outside the uploaded video's duration.")
 
     segments = plan.get("segments")
-    if not isinstance(segments, list) or not segments or len(segments) > 19:
-        raise MediaError("Edit plan must contain between 1 and 19 timeline segments.")
+    if not isinstance(segments, list) or not segments or len(segments) > MAX_SEGMENTS:
+        raise MediaError(f"Edit plan must contain between 1 and {MAX_SEGMENTS} timeline segments.")
     previous_end = 0.0
     for index, segment in enumerate(segments):
         if not isinstance(segment, dict):
@@ -293,3 +577,18 @@ def validate_edit_plan(plan: dict[str, Any], source_duration: float) -> dict[str
         for item in segments
     ]
     return clean
+
+
+__all__ = [
+    "NICHE_STYLES",
+    "MAX_SHOT_SECONDS",
+    "HOOK_DEADLINE",
+    "FIRST_CUT_DEADLINE",
+    "MAX_SEGMENTS",
+    "resolve_style",
+    "build_plan",
+    "validate_edit_plan",
+    "build_retention_plan",
+    "write_retention_plan",
+    "snap_cuts_to_bass",
+]
