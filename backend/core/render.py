@@ -1,10 +1,117 @@
 from __future__ import annotations
 
+import subprocess
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Sequence
 
 from .media import MediaError, probe, require_binary, run
 from ..hardware_profile import detect_profile
+
+# ---------------------------------------------------------------------------
+# Hardware encoding with a guaranteed CPU fallback
+# ---------------------------------------------------------------------------
+
+_HW_ENCODERS: list[tuple[str, list[str]]] = [
+    ("h264_nvenc", ["-preset", "p4", "-rc", "vbr", "-cq", "20", "-spatial-aq", "1"]),
+    ("h264_qsv", ["-preset", "veryfast", "-global_quality", "22"]),
+    ("h264_amf", ["-quality", "balanced", "-rc", "cqp", "-qp_i", "20", "-qp_p", "20"]),
+    ("h264_videotoolbox", ["-q:v", "65"]),
+]
+
+
+@lru_cache(maxsize=1)
+def _available_encoders() -> frozenset[str]:
+    """Parse `ffmpeg -encoders` once per process."""
+    ffmpeg = require_binary("ffmpeg")
+    try:
+        proc = subprocess.run(
+            [ffmpeg, "-hide_banner", "-encoders"],
+            capture_output=True, text=True, timeout=15,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return frozenset({"libx264"})
+    text = (proc.stdout or "") + (proc.stderr or "")
+    return frozenset(
+        name for name, _ in _HW_ENCODERS if name in text
+    ) | frozenset({"libx264"})
+
+
+def detect_hardware_encoder(prefer: str = "auto") -> dict[str, Any]:
+    """Return the best available H.264 encoder, falling back to libx264."""
+    available = _available_encoders()
+    order = [name for name, _ in _HW_ENCODERS] if prefer in ("", "auto") else [prefer]
+    for name, args in _HW_ENCODERS:
+        if name in order and name in available:
+            return {
+                "encoder": name,
+                "args": list(args),
+                "hardware": True,
+                "available": sorted(available),
+            }
+    return {
+        "encoder": "libx264",
+        "args": [],
+        "hardware": False,
+        "available": sorted(available),
+    }
+
+
+_QUALITY_PRESETS: dict[str, dict[str, Any]] = {
+    "1080p60": {"width": 1080, "height": 1920, "fps": 60, "preset": "fast", "crf": 19},
+    "1080p30": {"width": 1080, "height": 1920, "fps": 30, "preset": "fast", "crf": 19},
+    "720p": {"width": 720, "height": 1280, "fps": 30, "preset": "veryfast", "crf": 22},
+    "480p": {"width": 480, "height": 854, "fps": 24, "preset": "ultrafast", "crf": 27},
+    "proxy": {"width": 540, "height": 960, "fps": 24, "preset": "ultrafast", "crf": 30},
+}
+
+
+def resolve_quality(quality: str | None, proxy: bool = False) -> dict[str, Any] | None:
+    """Resolve a named quality preset (1080p60, 720p, 480p, proxy)."""
+    if proxy:
+        return dict(_QUALITY_PRESETS["proxy"])
+    if not quality:
+        return None
+    return dict(_QUALITY_PRESETS.get(str(quality).lower(), {})) or None
+
+
+def make_proxy(
+    input_video: str | Path,
+    output_video: str | Path,
+    *,
+    width: int = 540,
+    height: int = 960,
+    fps: int = 24,
+    crf: int = 30,
+) -> dict[str, Any]:
+    """Render a fast, small preview proxy (always libx264, ultrafast)."""
+    require_binary("ffmpeg")
+    input_video = Path(input_video)
+    output_video = Path(output_video)
+    output_video.parent.mkdir(parents=True, exist_ok=True)
+    if not input_video.exists():
+        raise MediaError(f"Input video does not exist: {input_video}")
+    command = [
+        "ffmpeg", "-y", "-v", "error", "-i", str(input_video),
+        "-vf", (
+            f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps}"
+        ),
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", str(crf),
+        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k",
+        "-movflags", "+faststart", str(output_video),
+    ]
+    run(command, timeout=900)
+    if not output_video.exists() or output_video.stat().st_size == 0:
+        raise MediaError("Proxy render did not produce output.")
+    return {
+        "path": str(output_video),
+        "proxy": True,
+        "width": width,
+        "height": height,
+        "fps": fps,
+        "encoder": "libx264",
+    }
 
 # Optional imports for the new viral helpers (never break existing path)
 try:
@@ -103,6 +210,11 @@ def render_video(
     output: Path,
     plan: dict[str, Any],
     performance_mode: str | None = None,
+    *,
+    hardware_accel: bool = True,
+    proxy: bool = False,
+    quality: str | None = None,
+    output_fps: int | None = None,
 ) -> dict[str, Any]:
     require_binary("ffmpeg")
     profile = detect_profile(performance_mode)
@@ -111,6 +223,17 @@ def render_video(
     fps = int(profile["fps"])
     crf = int(profile.get("crf", 23))
     preset = str(profile.get("preset", "veryfast"))
+
+    # Explicit quality preset (1080p60, 1080p30, 720p, 480p) or proxy.
+    override = resolve_quality(quality, proxy)
+    if override:
+        width = int(override["width"])
+        height = int(override["height"])
+        fps = int(override["fps"])
+        crf = int(override["crf"])
+        preset = str(override["preset"])
+    if output_fps:
+        fps = max(12, min(120, int(output_fps)))
 
     segments = plan.get("segments") or []
     if not segments:
@@ -293,26 +416,24 @@ def render_video(
             offset += float(segments[i].get("duration") or 1.5) - duration_xf
         filter_complex = ";".join(filter_parts + xfades)
 
-    audio_args: list[str] = []
+    audio_input_args: list[str] = []
+    audio_output_args: list[str] = []
     if audio and Path(audio).exists():
-        audio_filter = "loudnorm=I=-14:TP=-1.5:LRA=11"
-        audio_args = [
-            "-i",
-            str(audio),
-            "-filter:a",
-            audio_filter,
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
+        audio_input_args = ["-i", str(audio)]
+        audio_output_args = [
+            "-map", "1:a:0",
+            "-filter:a", "loudnorm=I=-14:TP=-1.5:LRA=11",
+            "-c:a", "aac",
+            "-b:a", "192k",
             "-shortest",
         ]
     else:
-        audio_args = ["-an"]
+        audio_output_args = ["-an"]
 
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [
+
+    base_cmd = [
         "ffmpeg",
         "-y",
         "-hide_banner",
@@ -320,25 +441,51 @@ def render_video(
         "error",
         "-i",
         str(video),
+        *audio_input_args,
         "-filter_complex",
         filter_complex,
         "-map",
         "[vout]",
-    ] + audio_args + [
-        "-c:v",
-        "libx264",
-        "-preset",
-        preset,
-        "-crf",
-        str(crf),
-        "-pix_fmt",
-        "yuv420p",
-        "-movflags",
-        "+faststart",
-        str(output),
+        *audio_output_args,
     ]
 
-    run(cmd)
+    # Try a hardware encoder first (when enabled), then always fall back to
+    # libx264 so a render never fails because of a missing GPU.
+    attempts: list[dict[str, Any]] = []
+    hw = detect_hardware_encoder() if (hardware_accel and not proxy) else {
+        "encoder": "libx264", "args": [], "hardware": False, "available": []
+    }
+    if hw.get("hardware"):
+        attempts.append(hw)
+    attempts.append({
+        "encoder": "libx264",
+        "args": ["-preset", preset, "-crf", str(crf)],
+        "hardware": False,
+    })
+
+    failures: list[str] = []
+    used: dict[str, Any] | None = None
+    for attempt in attempts:
+        encode_args = list(attempt.get("args") or [])
+        if attempt["encoder"] == "libx264" and not encode_args:
+            encode_args = ["-preset", preset, "-crf", str(crf)]
+        cmd = base_cmd + [
+            "-c:v", attempt["encoder"], *encode_args,
+            "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart",
+            str(output),
+        ]
+        try:
+            run(cmd, timeout=1800)
+            if output.exists() and output.stat().st_size > 0:
+                used = attempt
+                break
+        except MediaError as exc:
+            failures.append(f"{attempt['encoder']}: {str(exc)[:300]}")
+            output.unlink(missing_ok=True)
+    if used is None:
+        raise MediaError("Render failed for every encoder: " + " | ".join(failures))
+
     info = probe(output)
     return {
         "path": str(output),
@@ -347,6 +494,13 @@ def render_video(
         "height": height,
         "fps": fps,
         "profile": profile.get("mode"),
+        "encoder": used["encoder"],
+        "hardware_accel": bool(used.get("hardware")),
+        "encoder_fallback": bool(used.get("hardware") is False and hw.get("hardware")),
+        "encoder_attempts": [a["encoder"] for a in attempts],
+        "encoder_failures": failures,
+        "proxy": bool(proxy),
+        "quality": quality if quality else ("proxy" if proxy else None),
     }
 
 
