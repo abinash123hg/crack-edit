@@ -524,7 +524,24 @@ async def render(
 
         if audio_path or voiceover_path:
             try:
-                audio_mix = mix_audio_tracks(out, render_source, voiceover_path, audio_path)
+                audio_mix = mix_audio_tracks(
+                    out,
+                    render_source,
+                    voiceover_path,
+                    audio_path,
+                    beat_times=list(beats_info.get("beats") or []),
+                    bass_hit_times=list(beats_info.get("bass_hits") or []),
+                    cut_times=[
+                        float(seg.get("start") or 0)
+                        for seg in (edit_plan.get("segments") or [])
+                        if float(seg.get("start") or 0) > 0
+                    ],
+                    intensity=float(
+                        (edit_plan.get("niche_params") or {}).get(
+                            "sound_design_intensity", 1.0
+                        )
+                    ),
+                )
             except MediaError:
                 audio_mix = {"source_audio": False, "voiceover": bool(voiceover_path), "music": bool(audio_path), "ducking": False, "target_loudness_lufs": -14}
         else:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -34,8 +35,103 @@ def mix_audio_tracks(
     source_video: Path,
     voiceover: Path | None,
     music: Path | None,
+    *,
+    beat_times: list[float] | None = None,
+    bass_hit_times: list[float] | None = None,
+    cut_times: list[float] | None = None,
+    intensity: float = 1.0,
 ) -> dict[str, Any]:
-    """Replace the render's audio with a safe voice/music mix; video is stream-copied."""
+    """Master the render's audio: ducking + micro-SFX + two-pass loudness.
+
+    Uses the real audio engine (sidechain ducking, synthesised SFX, two-pass
+    -14 LUFS mastering) and falls back to the previous one-pass ffmpeg mix if
+    any stage is unavailable.
+    """
+    require_binary("ffmpeg")
+    rendered_video = Path(rendered_video)
+    source_video = Path(source_video)
+    info = probe(rendered_video)
+    duration = float(info["duration"])
+    source_has_audio = _has_audio(source_video)
+
+    work = rendered_video.with_name(rendered_video.stem + ".audio-work.mp4")
+    mastered = rendered_video.with_name(rendered_video.stem + ".audio-master.mp4")
+    extracted = rendered_video.with_name(rendered_video.stem + ".source-voice.m4a")
+    duck: dict[str, Any] = {}
+    sfx: dict[str, Any] = {"mix_applied": False}
+    loudness: dict[str, Any] = {"applied": False}
+    try:
+        from .audio import (
+            add_micro_sfx,
+            apply_sidechain_ducking,
+            normalize_loudness,
+        )
+
+        shutil.copy2(rendered_video, work)
+        voice_track = voiceover
+        if voice_track is None and source_has_audio:
+            # Keep the source's dialogue/location audio as the voice track so
+            # the music still ducks under it.
+            run(
+                [
+                    "ffmpeg", "-y", "-v", "error", "-i", str(source_video),
+                    "-vn", "-ac", "2", "-ar", "44100", str(extracted),
+                ],
+                timeout=300,
+            )
+            voice_track = extracted
+
+        duck = apply_sidechain_ducking(work, source_video, voice_track, music)
+
+        if any((beat_times, bass_hit_times, cut_times)):
+            sfx = add_micro_sfx(
+                work,
+                list(beat_times or []),
+                list(bass_hit_times or []),
+                list(cut_times or []),
+                intensity=intensity,
+            )
+
+        loudness = normalize_loudness(work, mastered, target_lufs=-14.0)
+        if not mastered.exists() or mastered.stat().st_size == 0:
+            raise MediaError("Loudness mastering produced no export.")
+        mastered.replace(rendered_video)
+        return {
+            "source_audio": source_has_audio,
+            "voiceover": voiceover is not None,
+            "music": music is not None,
+            "ducking": bool(duck.get("ducking_applied")),
+            "duck_factor": duck.get("duck_factor"),
+            "micro_sfx": sfx,
+            "loudness": loudness,
+            "target_loudness_lufs": -14,
+            "method": "sidechain+micro-sfx+two-pass-loudnorm",
+        }
+    except Exception:
+        # Real fallback: restore the untouched render, then use the original
+        # one-pass ffmpeg ducking mix.
+        try:
+            mastered.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return _legacy_mix_audio_tracks(
+            rendered_video, source_video, voiceover, music
+        )
+    finally:
+        for temp in (work, extracted):
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _legacy_mix_audio_tracks(
+    rendered_video: Path,
+    source_video: Path,
+    voiceover: Path | None,
+    music: Path | None,
+) -> dict[str, Any]:
+    """Original one-pass ffmpeg mix kept as a guaranteed fallback."""
     require_binary("ffmpeg")
     info = probe(rendered_video)
     duration = float(info["duration"])
@@ -107,6 +203,7 @@ def mix_audio_tracks(
         "music": music is not None,
         "ducking": bool(voices and has_music),
         "target_loudness_lufs": -14,
+        "method": "legacy-one-pass-fallback",
     }
 
 

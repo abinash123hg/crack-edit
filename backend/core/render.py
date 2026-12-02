@@ -116,14 +116,94 @@ def make_proxy(
 
 # Optional imports for the new viral helpers (never break existing path)
 try:
-    from .speed_ramp import generate_bezier_speed_ramp_filter
+    from .speed_ramp import apply_speed_ramp
 except ImportError:
-    generate_bezier_speed_ramp_filter = None  # type: ignore
+    apply_speed_ramp = None  # type: ignore
 
 try:
-    from .camera_fx import build_ae_camera_rig_filter
+    from .camera_fx import apply_camera_fx, build_ae_camera_rig_filter
 except ImportError:
+    apply_camera_fx = None  # type: ignore
     build_ae_camera_rig_filter = None  # type: ignore
+
+
+def _seg_duration(seg: dict[str, Any]) -> float:
+    """Segment length from duration, or end-start when the validator stripped it."""
+    try:
+        value = float(seg.get("duration") or 0)
+    except (TypeError, ValueError):
+        value = 0.0
+    if value <= 0:
+        try:
+            value = float(seg.get("end") or 0) - float(seg.get("start") or 0)
+        except (TypeError, ValueError):
+            value = 0.0
+    return value if value > 0 else 1.5
+
+
+def _ramp_keyframes(value: Any) -> list[dict[str, float]]:
+    """Normalise a speed-ramp plan/segment value into sorted keyframes."""
+    if not value:
+        return []
+    if isinstance(value, dict):
+        if value.get("enabled") is False:
+            return []
+        value = value.get("keyframes") or []
+    if not isinstance(value, (list, tuple)):
+        return []
+    cleaned: list[dict[str, float]] = []
+    for keyframe in value:
+        if not isinstance(keyframe, dict):
+            continue
+        try:
+            point = float(keyframe["time"])
+            speed = float(keyframe["speed"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        cleaned.append({
+            "time": max(0.0, min(1.0, point)),
+            "speed": max(0.05, min(8.0, speed)),
+        })
+    cleaned.sort(key=lambda item: item["time"])
+    deduped: list[dict[str, float]] = []
+    for keyframe in cleaned:
+        if not deduped or abs(deduped[-1]["time"] - keyframe["time"]) > 1e-4:
+            deduped.append(keyframe)
+    return deduped
+
+
+def _build_speed_ramp(plan: dict[str, Any], per_segment: list[tuple[float, float, list[dict[str, float]]]], duration: float) -> dict[str, Any] | None:
+    """Combine the top-level plan ramp with per-segment keyframes.
+
+    Per-segment keyframes are expressed in 0..1 segment-local time and are
+    projected onto the global timeline so a single apply_speed_ramp() pass can
+    drive the whole export while keeping the audio duration intact.
+    """
+    keyframes = _ramp_keyframes(plan.get("speed_ramp"))
+    if not keyframes and per_segment:
+        for start, seg_duration, local in per_segment:
+            if not local:
+                continue
+            for keyframe in local:
+                global_time = (start + keyframe["time"] * seg_duration) / max(duration, 1e-6)
+                keyframes.append({
+                    "time": max(0.0, min(1.0, global_time)),
+                    "speed": keyframe["speed"],
+                })
+        keyframes.sort(key=lambda item: item["time"])
+        deduped: list[dict[str, float]] = []
+        for keyframe in keyframes:
+            if not deduped or abs(deduped[-1]["time"] - keyframe["time"]) > 1e-4:
+                deduped.append(keyframe)
+        keyframes = deduped[:24]
+        if keyframes:
+            if keyframes[0]["time"] > 0:
+                keyframes.insert(0, {"time": 0.0, "speed": keyframes[0]["speed"]})
+            if keyframes[-1]["time"] < 1:
+                keyframes.append({"time": 1.0, "speed": keyframes[-1]["speed"]})
+    if len(keyframes) < 2:
+        return None
+    return {"enabled": True, "keyframes": keyframes}
 
 
 def _escape_drawtext(value: str) -> str:
@@ -260,6 +340,7 @@ def render_video(
         preset = str(override["preset"])
     if output_fps:
         fps = max(12, min(120, int(output_fps)))
+    render_profile = {**profile, "width": width, "height": height, "fps": fps}
 
     segments = plan.get("segments") or []
     if not segments:
@@ -279,10 +360,22 @@ def render_video(
     # Build per-segment filter then xfade chain
     filter_parts: list[str] = []
     labels: list[str] = []
+    per_segment_ramps: list[tuple[float, float, list[dict[str, float]]]] = []
+    bass_hits = [float(hit) for hit in (plan.get("bass_hits") or []) if float(hit) >= 0.0]
+    niche_params = plan.get("niche_params") or {}
+    try:
+        punch_strength = float(niche_params.get("camera_impact_strength") or 1.0)
+    except (TypeError, ValueError):
+        punch_strength = 1.0
+    punch_scale = min(0.30, max(0.15, 0.12 + 0.06 * punch_strength))
+    style = str(plan.get("style") or plan.get("niche") or "").lower()
+    energetic_niche = style in ("velocity_punch", "anime_amv")
+    enable_whip = energetic_niche or bool({"whip", "whip_pan", "match_cut"} & effects)
+    enable_dolly = energetic_niche or bool({"dolly", "dolly_zoom", "vertigo"} & effects)
 
     for i, seg in enumerate(segments):
         start = float(seg.get("start") or 0)
-        dur = float(seg.get("duration") or 1.5)
+        dur = _seg_duration(seg)
         seg_effects = set(str(e).lower() for e in (seg.get("effects") or []))
         chain: list[str] = []
 
@@ -291,22 +384,22 @@ def render_video(
             f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps}"
         )
 
-        speed_kf = seg.get("speed_keyframes") or seg.get("speed_ramp")
-        if speed_kf and generate_bezier_speed_ramp_filter:
-            try:
-                ramp = generate_bezier_speed_ramp_filter(speed_kf, dur)
-                if ramp:
-                    chain.append(ramp)
-            except Exception:
-                pass
+        # Read per-segment speed keyframes and remember them for the global
+        # ramp pass (applied with apply_speed_ramp() after encoding).
+        seg_ramp_keyframes = _ramp_keyframes(
+            seg.get("speed_keyframes") or seg.get("speed_ramp")
+        )
+        per_segment_ramps.append((start, dur, seg_ramp_keyframes))
 
-        motion = _pick_motion(seg_effects | effects, profile)
+        motion = _pick_motion(seg_effects | effects, render_profile)
         has_prompt_motion = motion is not None
         if motion:
             chain.append(motion)
 
-        # Studio camera rig (only if no prompt motion already)
+        # Studio camera rig (only if no prompt motion already); the full
+        # bass-reactive suite is applied globally after encoding.
         if not has_prompt_motion and studio and build_ae_camera_rig_filter:
+            # Studio camera rig (only if no prompt motion / bass suite already)
             cam_mode = str(studio.get("camera_mode") or "").strip().lower()
             if cam_mode and cam_mode not in ("none", "off", "disabled", ""):
                 try:
@@ -424,29 +517,47 @@ def render_video(
     if len(labels) == 1:
         filter_complex = filter_parts[0].replace(f"[{labels[0]}]", "[vout]")
     else:
-        prev = labels[0]
-        offset = float(segments[0].get("duration") or 1.5) - 0.35
-        xfades = []
-        for i in range(1, len(labels)):
-            tr_name = (
-                segments[i].get("transition")
-                or segments[i - 1].get("transition")
-                or plan.get("transition")
-                or "fade"
-            ).lower()
-            xfade_type = XFADE_MAP.get(tr_name, "fade")
-            if xfade_type is None:
-                xfade_type = "fade"
-                duration_xf = 0.01
-            else:
-                duration_xf = 0.35
-            out_label = f"vx{i}" if i < len(labels) - 1 else "vout"
-            xfades.append(
-                f"[{prev}][{labels[i]}]xfade=transition={xfade_type}:duration={duration_xf}:offset={max(0.05, offset)}[{out_label}]"
+        segment_durations = [_seg_duration(seg) for seg in segments]
+        short_cut = any(
+            min(segment_durations[i - 1], segment_durations[i]) < 0.45
+            for i in range(1, len(segment_durations))
+        )
+        hard_cut = str(plan.get("transition") or "").lower() == "cut"
+        if hard_cut or short_cut or len(labels) > 12:
+            # Dense beat edits are hard-cut concatenations: exact timeline
+            # length, no drift, and no sub-frame crossfade collapse.
+            joined = "".join(f"[{label}]" for label in labels)
+            filter_complex = (
+                ";".join(filter_parts)
+                + f";{joined}concat=n={len(labels)}:v=1:a=0[vout]"
             )
-            prev = out_label
-            offset += float(segments[i].get("duration") or 1.5) - duration_xf
-        filter_complex = ";".join(filter_parts + xfades)
+        else:
+            prev = labels[0]
+            cursor = _seg_duration(segments[0])
+            xfades = []
+            for i in range(1, len(labels)):
+                tr_name = (
+                    segments[i].get("transition")
+                    or segments[i - 1].get("transition")
+                    or plan.get("transition")
+                    or "fade"
+                ).lower()
+                xfade_type = XFADE_MAP.get(tr_name, "fade")
+                prev_dur = _seg_duration(segments[i - 1])
+                cur_dur = _seg_duration(segments[i])
+                if xfade_type is None:
+                    xfade_type = "fade"
+                    duration_xf = 0.01
+                else:
+                    duration_xf = min(0.35, max(0.05, min(prev_dur, cur_dur) / 3.0))
+                offset = max(0.05, cursor - duration_xf)
+                out_label = f"vx{i}" if i < len(labels) - 1 else "vout"
+                xfades.append(
+                    f"[{prev}][{labels[i]}]xfade=transition={xfade_type}:duration={duration_xf}:offset={offset}[{out_label}]"
+                )
+                prev = out_label
+                cursor = offset + _seg_duration(segments[i])
+            filter_complex = ";".join(filter_parts + xfades)
 
     audio_input_args: list[str] = []
     audio_output_args: list[str] = []
@@ -518,6 +629,55 @@ def render_video(
     if used is None:
         raise MediaError("Render failed for every encoder: " + " | ".join(failures))
 
+    # Full bass-reactive camera suite applied to the finished timeline so every
+    # bass hit drives punch / shake / flash / rgbashift / bulge / Dutch / drift
+    # (plus whip and dolly). It preserves duration and audio.
+    camera_info: dict[str, Any] = {"applied": False}
+    if bass_hits and apply_camera_fx:
+        camera_out = output.with_name(output.stem + ".camera.mp4")
+        try:
+            camera_info = apply_camera_fx(
+                output,
+                camera_out,
+                bass_hits,
+                fps=fps,
+                width=width,
+                height=height,
+                mirror_whip=enable_whip,
+                dolly_zoom=enable_dolly,
+                punch_scale=punch_scale,
+            )
+            if camera_out.exists() and camera_out.stat().st_size > 0:
+                camera_out.replace(output)
+                camera_info["applied"] = True
+                used = {"encoder": "libx264", "args": [], "hardware": False}
+        except Exception as exc:
+            camera_info = {"applied": False, "error": str(exc)[:300]}
+        finally:
+            camera_out.unlink(missing_ok=True)
+
+    # Apply the combined speed ramp as a dedicated pass. apply_speed_ramp()
+    # normalises the warped timeline back to the original duration, so the
+    # encoded audio stays in sync (its length is preserved).
+    speed_ramp = _build_speed_ramp(plan, per_segment_ramps, duration)
+    speed_info: dict[str, Any] = {"enabled": False}
+    if speed_ramp and apply_speed_ramp:
+        try:
+            speed_info = apply_speed_ramp(
+                output,
+                speed_ramp,
+                {
+                    **profile,
+                    "fps": fps,
+                    "preset": preset,
+                    "crf": crf,
+                },
+            )
+            if speed_info.get("enabled"):
+                used = {"encoder": "libx264", "args": [], "hardware": False}
+        except Exception as exc:
+            speed_info = {"enabled": False, "error": str(exc)[:300]}
+
     info = probe(output)
     return {
         "path": str(output),
@@ -533,6 +693,8 @@ def render_video(
         "encoder_failures": failures,
         "proxy": bool(proxy),
         "quality": quality if quality else ("proxy" if proxy else None),
+        "speed_ramp": speed_info,
+        "camera_fx": camera_info,
     }
 
 

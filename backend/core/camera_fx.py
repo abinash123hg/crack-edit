@@ -366,6 +366,7 @@ def apply_camera_fx(
     height: int = 1920,
     mirror_whip: bool = False,
     dolly_zoom: bool = False,
+    punch_scale: float = 0.22,
 ) -> dict[str, object]:
     """Render the camera FX suite to a real file (used by tests and the API)."""
     import subprocess
@@ -377,7 +378,7 @@ def apply_camera_fx(
     output_video = Path(output_video)
     output_video.parent.mkdir(parents=True, exist_ok=True)
     chain = build_bass_camera_fx_filter(
-        bass_hits, fps=fps, width=width, height=height
+        bass_hits, fps=fps, width=width, height=height, punch_scale=punch_scale
     )
     if mirror_whip:
         chain += "," + build_mirrored_whip_pan_filter(fps=fps, width=width, height=height)
@@ -404,6 +405,7 @@ def apply_camera_fx(
         "bass_hits": len(list(bass_hits or [])),
         "mirror_whip": mirror_whip,
         "dolly_zoom": dolly_zoom,
+        "punch_scale": punch_scale,
     }
 
 

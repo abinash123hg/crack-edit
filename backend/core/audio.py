@@ -18,6 +18,8 @@ from array import array
 from pathlib import Path
 from typing import Any, Sequence
 
+from .media import MediaError, require_binary
+
 try:
     import numpy as np
     HAS_NUMPY = True
@@ -569,36 +571,13 @@ def add_micro_sfx(
             temp.unlink(missing_ok=True)
             sfx_path.unlink(missing_ok=True)
 
-# --------------------------------------------------------------------------- loudness
-_LOUD_I = re.compile(r"^\s*I:\s*(-?[\d.]+|-inf)\s*LUFS", re.M)
-_LOUD_LRA = re.compile(r"^\s*LRA:\s*(-?[\d.]+)\s*LU", re.M)
-_LOUD_PEAK = re.compile(r"^\s*Peak:\s*(-?[\d.]+|-inf)\s*dBFS", re.M)
-
-
-def _num(text: str) -> float:
-    return -70.0 if text == "-inf" else float(text)
-
-
-def measure_loudness(path: Path) -> dict[str, Any]:
-    """Integrated loudness (LUFS), loudness range (LU) and true peak (dBTP) via ebur128."""
-    require_binary("ffmpeg")
-    if not _has_audio(Path(path)):
-        return {"has_audio": False, "integrated_lufs": None, "lra": None, "true_peak_db": None}
-    proc = subprocess.run(
-        ["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"],
-        capture_output=True, text=True, timeout=300,
-    )
-    summary = proc.stderr.split("Summary:")[-1]
-    i_match, lra_match, peak_match = _LOUD_I.search(summary), _LOUD_LRA.search(summary), _LOUD_PEAK.search(summary)
-    if not i_match:
-        return {"has_audio": True, "integrated_lufs": None, "lra": None, "true_peak_db": None}
     return {
         "sfx_descriptions": sfx_descriptions,
         "events": synthesis.get("events", []),
         "method": "synthesized+ffmpeg-mix" if mix_applied else "synthesized",
         "mix_applied": mix_applied,
+        "intensity": intensity,
     }
-
 
 # ---------------------------------------------------------------------------
 # Loudness
@@ -656,12 +635,13 @@ def normalize_loudness(
     measured = measure_loudness(input_path, target_lufs, target_tp, target_lra)
     applied = False
     try:
+        safe_tp = min(float(target_tp), -1.5)
         af = (
-            f"loudnorm=I={target_lufs}:TP={target_tp}:LRA={target_lra}:"
+            f"loudnorm=I={target_lufs}:TP={safe_tp}:LRA={min(float(target_lra), 11.0)}:"
             f"measured_I={measured['measured_lufs']}:measured_TP={measured['measured_tp']}:"
             f"measured_LRA={measured['measured_lra']}:measured_thresh={measured['measured_thresh']}:"
             f"offset={measured['target_offset']}:linear=true,"
-            "alimiter=limit=0.891"
+            "alimiter=limit=0.75:level=false"
         )
         cmd = [
             "ffmpeg", "-y", "-v", "error", "-i", str(input_path),
