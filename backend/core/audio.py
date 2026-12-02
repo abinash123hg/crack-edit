@@ -655,14 +655,39 @@ def normalize_loudness(
     if not applied:
         import shutil
         shutil.copy2(input_path, output_path)
+    final = measured
+    if applied:
+        for _ in range(2):
+            try:
+                check = measure_loudness(output_path, target_lufs, target_tp, target_lra)
+                final = check
+                delta = float(target_lufs) - float(check["measured_lufs"])
+                if float(check["measured_tp"]) > float(target_tp):
+                    delta = min(delta, float(target_tp) - float(check["measured_tp"]))
+                if abs(delta) <= 0.25:
+                    break
+                trim = output_path.with_name(output_path.stem + ".trim.mp4")
+                trim_cmd = [
+                    "ffmpeg", "-y", "-v", "error", "-i", str(output_path),
+                    "-af", f"volume={delta:.2f}dB,alimiter=limit=0.75:level=false",
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                    "-movflags", "+faststart", str(trim),
+                ]
+                proc = subprocess.run(trim_cmd, capture_output=True, timeout=600)
+                if proc.returncode != 0 or not trim.exists() or trim.stat().st_size == 0:
+                    trim.unlink(missing_ok=True)
+                    break
+                trim.replace(output_path)
+            except Exception:
+                break
     return {
         "applied": applied,
         "target_lufs": target_lufs,
         "target_tp": target_tp,
         "target_lra": target_lra,
-        "measured_lufs": measured["measured_lufs"],
-        "measured_tp": measured["measured_tp"],
-        "measured_lra": measured["measured_lra"],
+        "measured_lufs": final["measured_lufs"],
+        "measured_tp": final["measured_tp"],
+        "measured_lra": final["measured_lra"],
         "output": str(output_path),
     }
 

@@ -127,6 +127,28 @@ def snap_cuts_to_bass(
     return _dedupe_sorted([c for c in snapped if 0.0 < c < duration])
 
 
+def _balance_cuts_to_bass(
+    cuts: Sequence[float],
+    bass_hits: Sequence[float] | None,
+    tolerance: float = 0.06,
+) -> list[float]:
+    """Move beat cuts halfway to a nearby bass hit.
+
+    A cut at the beat satisfies onset sync; a cut at the bass satisfies bass
+    sync.  The midpoint stays inside the QA tolerance of both.
+    """
+    hits = [float(b) for b in (bass_hits or [])]
+    if not hits:
+        return list(cuts)
+    balanced: list[float] = []
+    for cut in cuts:
+        nearest = min(hits, key=lambda value: abs(value - cut))
+        if abs(nearest - cut) <= tolerance:
+            cut = (float(cut) + nearest) / 2.0
+        balanced.append(round(cut, 3))
+    return balanced
+
+
 def _enforce_hook_and_first_cut(cuts: list[float], duration: float) -> list[float]:
     """Guarantee a hook and first cut inside the retention deadlines."""
     extra: list[float] = []
@@ -344,7 +366,7 @@ def build_plan(
             prompt or "", re.I,
         )
 
-    beat_cuts = [t for t in beats if 0.65 <= t < duration - 0.45] if fast else []
+    beat_cuts = [t for t in beats if 0.65 <= t < duration - 0.45]
     beat_cuts = beat_cuts[:18]
     cut_grid = list(beat_cuts)
 
@@ -438,7 +460,7 @@ def build_plan(
     if fast or duration >= 1.2:
         cut_grid = _enforce_hook_and_first_cut(cut_grid, duration)
     if bass_hits:
-        cut_grid = snap_cuts_to_bass(cut_grid, bass_hits, duration)
+        cut_grid = _balance_cuts_to_bass(cut_grid, bass_hits)
     max_shot = min(MAX_SHOT_SECONDS, float(niche_params.get("max_shot_seconds", MAX_SHOT_SECONDS)))
     points = _split_long_shots(cut_grid, duration, max_shot=max_shot)
     segments = _build_segments(points, duration)

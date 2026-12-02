@@ -216,8 +216,8 @@ def build_text_filtergraph(
         ]
     elif style == "glass_card":
         layers += [
-            "drawbox=x=(w*0.12):y=(h*0.42):w=(w*0.76):h=(h*0.16):color=0x0A0E14@0.72:t=fill",
-            f"drawbox=x=(w*0.12):y=(h*0.42):w=(w*0.76):h=(h*0.16):color={secondary}@0.55:t=2",
+            "drawbox=x=(iw*0.12):y=(ih*0.42):w=(iw*0.76):h=(ih*0.16):color=0x0A0E14@0.72:t=fill",
+            f"drawbox=x=(iw*0.12):y=(ih*0.42):w=(iw*0.76):h=(ih*0.16):color={secondary}@0.55:t=2",
             f"drawtext=fontfile='{font_path}':text='{safe}':fontcolor={primary}:fontsize={fontsize}:x={x}:y={y}",
         ]
     elif style == "neon_saber":

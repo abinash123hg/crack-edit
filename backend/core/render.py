@@ -126,6 +126,17 @@ except ImportError:
     apply_camera_fx = None  # type: ignore
     build_ae_camera_rig_filter = None  # type: ignore
 
+try:
+    from .grade import build_grade_filter
+except ImportError:
+    build_grade_filter = None  # type: ignore
+
+try:
+    from .text_templates import build_text_filtergraph, check_text_layout
+except ImportError:
+    build_text_filtergraph = None  # type: ignore
+    check_text_layout = None  # type: ignore
+
 
 def _seg_duration(seg: dict[str, Any]) -> float:
     """Segment length from duration, or end-start when the validator stripped it."""
@@ -310,6 +321,117 @@ def _creator_overlays(chain: list[str], effects: set[str], duration: float, titl
         chain.extend(["drawbox=x=iw*0.1:y=ih*0.92:w=iw*0.8:h=8:color=white@0.25:t=fill", "drawbox=x=iw*0.1:y=ih*0.92:w=iw*0.45:h=8:color=0xC8FF55@0.95:t=fill"])
 
 
+def _text_inner_filter(plan: dict[str, Any], height: int, duration: float) -> str:
+    """Build the text layer for the finish pass (safe-zone/contrast aware)."""
+    text = str(plan.get("video_text") or plan.get("title") or "").strip()
+    if not text:
+        return ""
+    text = text[:70]
+    template = str(plan.get("text_template") or "royal_gold")
+    placement = str(plan.get("text_placement") or "center_3d")
+    preset = str(plan.get("safe_zone_preset") or "standard")
+    sync = bool(plan.get("sync_text_to_beats", True))
+    beats = [
+        float(value)
+        for value in (plan.get("beat_times") or plan.get("beat_cuts") or [])
+        if isinstance(value, (int, float))
+    ]
+    if build_text_filtergraph is not None:
+        try:
+            if check_text_layout is not None:
+                layout = check_text_layout(
+                    text, template, placement, height=height, preset=preset
+                )
+                if not layout.get("contrast_ok") or not layout.get("skin_tone_safe"):
+                    # High-contrast white template avoids skin-tone collisions.
+                    template = "3d_extrude_fly"
+            font = _drawtext_fontfile() or "/Windows/Fonts/arialbd.ttf"
+            font = font.replace("\\", "/").replace(":", "\\:")
+            graph = build_text_filtergraph(
+                text, template, placement, beats, sync, duration, font
+            )
+            inner = graph
+            if inner.startswith("[0:v]"):
+                inner = inner[len("[0:v]"):]
+            if inner.endswith("[vtext]"):
+                inner = inner[: -len("[vtext]")]
+            if inner.strip():
+                return inner
+        except Exception:
+            pass
+    # Legacy drawtext fallback (kept so a text helper failure never breaks a render).
+    return _draw(
+        text.upper(), 58, "white", y="h*0.40",
+        extra=":shadowcolor=black@0.85:shadowx=4:shadowy=4",
+    )
+
+
+def _build_finish_graph(plan: dict[str, Any], height: int, duration: float) -> tuple[str, dict[str, Any]]:
+    """Grade + text finish pass graph with per-step fallbacks."""
+    parts: list[str] = []
+    info: dict[str, Any] = {"grade": False, "text": False, "fallback_text": False}
+    grade = ""
+    if build_grade_filter is not None and plan.get("enable_grade", True):
+        try:
+            grade = build_grade_filter(str(plan.get("style") or plan.get("niche") or "cinematic_luxury"))
+            info["grade"] = bool(grade)
+        except Exception:
+            grade = ""
+    text_filter = _text_inner_filter(plan, height, duration)
+    if text_filter:
+        info["text"] = True
+        info["fallback_text"] = build_text_filtergraph is None or "drawtext=" in text_filter and "fontsize=h*" not in text_filter
+    if grade:
+        parts.append(f"[0:v]{grade}[vgrade]")
+        base = "[vgrade]"
+    else:
+        base = "[0:v]"
+    if text_filter:
+        parts.append(f"{base}{text_filter}[vout]")
+    else:
+        parts.append(f"{base}null[vout]")
+    return ";".join(parts), info
+
+
+def _apply_finish_pass(
+    output: Path,
+    plan: dict[str, Any],
+    *,
+    height: int,
+    duration: float,
+    fps: int,
+    preset: str,
+    crf: int,
+) -> dict[str, Any]:
+    """Render the grade + text pass; never fail the whole export."""
+    graph, info = _build_finish_graph(plan, height, duration)
+    if not info.get("grade") and not info.get("text"):
+        return info
+    temp = output.with_name(output.stem + ".finish.mp4")
+    cmd = [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-i", str(output),
+        "-filter_complex", graph,
+        "-map", "[vout]", "-map", "0:a?",
+        "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
+        "-pix_fmt", "yuv420p", "-c:a", "copy",
+        "-movflags", "+faststart", str(temp),
+    ]
+    try:
+        run(cmd, timeout=1800)
+        if temp.exists() and temp.stat().st_size > 0:
+            temp.replace(output)
+            info["applied"] = True
+        else:
+            info["applied"] = False
+    except Exception as exc:
+        info["applied"] = False
+        info["error"] = str(exc)[:300]
+    finally:
+        temp.unlink(missing_ok=True)
+    return info
+
+
 def render_video(
     video: Path,
     audio: Path | None,
@@ -370,8 +492,10 @@ def render_video(
     punch_scale = min(0.30, max(0.15, 0.12 + 0.06 * punch_strength))
     style = str(plan.get("style") or plan.get("niche") or "").lower()
     energetic_niche = style in ("velocity_punch", "anime_amv")
-    enable_whip = energetic_niche or bool({"whip", "whip_pan", "match_cut"} & effects)
-    enable_dolly = energetic_niche or bool({"dolly", "dolly_zoom", "vertigo"} & effects)
+    # The full suite (including whip and dolly) is requested whenever the plan
+    # carries bass hits; high-energy niches get it even for sparse hits.
+    enable_whip = bool(bass_hits) or energetic_niche
+    enable_dolly = bool(bass_hits) or energetic_niche
 
     for i, seg in enumerate(segments):
         start = float(seg.get("start") or 0)
@@ -678,6 +802,20 @@ def render_video(
         except Exception as exc:
             speed_info = {"enabled": False, "error": str(exc)[:300]}
 
+    # Grade (per niche) + text templates (safe zones / contrast / skin-tone)
+    # applied as a finishing pass so text is rock-steady above camera motion.
+    finish_info = _apply_finish_pass(
+        output,
+        plan,
+        height=height,
+        duration=float(duration),
+        fps=fps,
+        preset=preset,
+        crf=crf,
+    )
+    if finish_info.get("applied"):
+        used = {"encoder": "libx264", "args": [], "hardware": False}
+
     info = probe(output)
     return {
         "path": str(output),
@@ -695,6 +833,7 @@ def render_video(
         "quality": quality if quality else ("proxy" if proxy else None),
         "speed_ramp": speed_info,
         "camera_fx": camera_info,
+        "finish": finish_info,
     }
 
 

@@ -261,6 +261,28 @@ def _apply_plan_options(plan: dict, studio: dict, quality: str) -> dict:
     return plan
 
 
+def _apply_text_options(
+    plan: dict,
+    video_text: str,
+    text_template: str,
+    text_placement: str,
+    sync_text_to_beats: bool | None,
+    beats: list[float] | None = None,
+) -> dict:
+    """Consume the four frontend text fields into the render plan."""
+    if (video_text or "").strip():
+        plan["video_text"] = (video_text or "").strip()[:70]
+    if (text_template or "").strip():
+        plan["text_template"] = (text_template or "").strip()
+    if (text_placement or "").strip():
+        plan["text_placement"] = (text_placement or "").strip()
+    if sync_text_to_beats is not None:
+        plan["sync_text_to_beats"] = bool(sync_text_to_beats)
+    if beats:
+        plan["beat_times"] = [round(float(value), 3) for value in beats][:200]
+    return plan
+
+
 def _build_analysis_response(
     job_id: str,
     folder: Path,
@@ -381,6 +403,10 @@ async def analyze(
     behind_text: str = Form("UNSTOPPABLE"),
     enable_text_behind: bool = Form(False),
     quality: str = Form("auto"),
+    video_text: str = Form(""),
+    text_template: str = Form(""),
+    text_placement: str = Form(""),
+    sync_text_to_beats: bool | None = Form(None),
 ):
     _cleanup_old_jobs()
     job_id = str(uuid.uuid4())[:12]
@@ -392,6 +418,10 @@ async def analyze(
             watermark_brand, watermark_style, camera_mode, cutout_mode,
             punch_intensity, safe_zone_preset, reframe, behind_text,
             enable_text_behind, quality,
+        )
+        plan = _apply_text_options(
+            plan, video_text, text_template, text_placement,
+            sync_text_to_beats, beats_info.get("beats") or [],
         )
         return _build_analysis_response(
             job_id, folder, source, duration, clip_count, audio_path,
@@ -432,6 +462,10 @@ async def render(
     output_fps: int = Form(0),
     captions: bool = Form(False),
     caption_language: str = Form("auto"),
+    video_text: str = Form(""),
+    text_template: str = Form(""),
+    text_placement: str = Form(""),
+    sync_text_to_beats: bool | None = Form(None),
 ):
     _cleanup_old_jobs()
     folder = WORK / job_id if job_id else WORK / str(uuid.uuid4())[:12]
@@ -469,6 +503,10 @@ async def render(
             except json.JSONDecodeError as exc:
                 raise MediaError("The edit plan is not valid JSON.") from exc
         edit_plan = _apply_plan_options(dict(edit_plan), studio, quality)
+        edit_plan = _apply_text_options(
+            edit_plan, video_text, text_template, text_placement,
+            sync_text_to_beats, beats_info.get("beats") or [],
+        )
         edit_plan = validate_edit_plan(edit_plan, duration)
 
         render_source = source
@@ -575,7 +613,13 @@ async def render(
             "qa_report": qa_report,
             "studio": studio,
             "cutout": cutout_result,
-            "text_template": edit_plan.get("text_placement"),
+            "text": {
+                "video_text": edit_plan.get("video_text") or edit_plan.get("title"),
+                "template": edit_plan.get("text_template"),
+                "placement": edit_plan.get("text_placement"),
+                "sync_to_beats": edit_plan.get("sync_text_to_beats", True),
+            },
+            "text_template": edit_plan.get("text_template"),
             "beats": beats_info,
             "size_bytes": out.stat().st_size,
             "download_url": f"/api/download/{folder.name}",
@@ -618,6 +662,10 @@ async def edit(
     quality: str = Form("auto"),
     hardware_accel: bool = Form(True),
     proxy: bool = Form(False),
+    video_text: str = Form(""),
+    text_template: str = Form(""),
+    text_placement: str = Form(""),
+    sync_text_to_beats: bool | None = Form(None),
 ):
     _cleanup_old_jobs()
     job_id = str(uuid.uuid4())[:12]
@@ -645,6 +693,10 @@ async def edit(
             bass_hits=beats_info.get("bass_hits") or [],
             style=chosen_style,
             retention_path=folder / "retention_plan.json",
+        )
+        edit_plan = _apply_text_options(
+            edit_plan, video_text, text_template, text_placement,
+            sync_text_to_beats, beats_info.get("beats") or [],
         )
         edit_plan = validate_edit_plan(edit_plan, duration)
         studio = _studio_payload(
