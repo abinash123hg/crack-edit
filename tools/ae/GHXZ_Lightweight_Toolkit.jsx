@@ -123,6 +123,89 @@
                 applySCurveTimeRemap();
             };
 
+            // ---- Cutout Rig Group (text behind subject) ----
+            var cutoutGroup = pal.add("panel", undefined, "6. Cutout Rig (Text Behind Subject)");
+            cutoutGroup.orientation = "column";
+            cutoutGroup.alignChildren = ["fill", "top"];
+            cutoutGroup.margins = 10;
+
+            var cutTextRow = cutoutGroup.add("group");
+            cutTextRow.add("statictext", undefined, "Text:");
+            var cutTextEdit = cutTextRow.add("edittext", undefined, "UNSTOPPABLE");
+            cutTextEdit.preferredSize.width = 150;
+
+            var cutModeRow = cutoutGroup.add("group");
+            cutModeRow.add("statictext", undefined, "Cutout:");
+            var cutModeDrop = cutModeRow.add("dropdownlist", undefined, ["Chroma Key", "Luma Key", "Matte Layer"]);
+            cutModeDrop.selection = 0;
+            cutModeDrop.preferredSize.width = 130;
+
+            var cutFeatherRow = cutoutGroup.add("group");
+            cutFeatherRow.add("statictext", undefined, "Feather:");
+            var cutFeatherSlider = cutFeatherRow.add("slider", undefined, 3, 0, 20);
+            cutFeatherSlider.preferredSize.width = 110;
+            var cutFeatherVal = cutFeatherRow.add("statictext", undefined, "3");
+            cutFeatherVal.preferredSize.width = 24;
+            cutFeatherSlider.onChanging = function () {
+                cutFeatherVal.text = Math.round(cutFeatherSlider.value).toString();
+            };
+
+            var cutExpandRow = cutoutGroup.add("group");
+            cutExpandRow.add("statictext", undefined, "Expand:");
+            var cutExpandSlider = cutExpandRow.add("slider", undefined, 0, -8, 12);
+            cutExpandSlider.preferredSize.width = 110;
+            var cutExpandVal = cutExpandRow.add("statictext", undefined, "0");
+            cutExpandVal.preferredSize.width = 24;
+            cutExpandSlider.onChanging = function () {
+                cutExpandVal.text = Math.round(cutExpandSlider.value).toString();
+            };
+
+            var btnCutout = cutoutGroup.add("button", undefined, "Build Cutout Rig + Slider Controls");
+            btnCutout.onClick = function () {
+                createCutoutRig(
+                    cutTextEdit.text,
+                    cutModeDrop.selection ? cutModeDrop.selection.text : "Chroma Key",
+                    Math.round(cutFeatherSlider.value),
+                    Math.round(cutExpandSlider.value)
+                );
+            };
+
+            // ---- Expression Slider Group ----
+            var exprGroup = pal.add("panel", undefined, "7. Expression Sliders");
+            exprGroup.orientation = "column";
+            exprGroup.alignChildren = ["fill", "top"];
+            exprGroup.margins = 10;
+
+            function addSliderRow(parent, label, defaultValue, minValue, maxValue, suffix) {
+                var row = parent.add("group");
+                row.add("statictext", undefined, label + ":");
+                var slider = row.add("slider", undefined, defaultValue, minValue, maxValue);
+                slider.preferredSize.width = 100;
+                var valueText = row.add("statictext", undefined, defaultValue.toString() + (suffix || ""));
+                valueText.preferredSize.width = 42;
+                slider.onChanging = function () {
+                    valueText.text = (Math.round(slider.value * 10) / 10).toString() + (suffix || "");
+                };
+                return slider;
+            }
+
+            var shakeAmpSlider = addSliderRow(exprGroup, "Shake Amp", 28, 0, 80, " px");
+            var shakeFreqSlider = addSliderRow(exprGroup, "Shake Freq", 13, 1, 30, " Hz");
+            var punchSlider = addSliderRow(exprGroup, "Zoom Punch", 18, 0, 60, " %");
+            var flashSlider = addSliderRow(exprGroup, "Flash", 1.8, 0, 4, " EV");
+            var driftSlider = addSliderRow(exprGroup, "Micro Drift", 4, 0, 20, " px");
+
+            var btnExpr = exprGroup.add("button", undefined, "Create Slider Controls + Bind Selected Layers");
+            btnExpr.onClick = function () {
+                applyExpressionSliderRig({
+                    shakeAmp: shakeAmpSlider.value,
+                    shakeFreq: shakeFreqSlider.value,
+                    punch: punchSlider.value,
+                    flash: flashSlider.value,
+                    drift: driftSlider.value
+                });
+            };
+
             // ---- Footer ----
             var footer = pal.add("statictext", undefined, "Native only · Zero plugins · Low RAM");
             footer.graphics.font = ScriptUI.newFont("Arial", "REGULAR", 9);
@@ -578,6 +661,206 @@
 
         app.endUndoGroup();
         alert("S-Curve (Easy Ease) applied to Time Remap on selected layers.");
+    }
+
+    // =========================================================================
+    // 9. CUTOUT RIG (TEXT BEHIND SUBJECT) WITH SLIDER CONTROLS
+    // =========================================================================
+    function tryAddEffect(layer, matchNames) {
+        for (var i = 0; i < matchNames.length; i++) {
+            try {
+                var fx = layer.effect.addProperty(matchNames[i]);
+                if (fx) return fx;
+            } catch (e) {}
+        }
+        return null;
+    }
+
+    function findOrCreateController(comp, name) {
+        for (var i = 1; i <= comp.numLayers; i++) {
+            if (comp.layer(i).name === name) return comp.layer(i);
+        }
+        var ctrl = comp.layers.addNull();
+        ctrl.name = name;
+        ctrl.label = 9;
+        ctrl.enabled = false;
+        return ctrl;
+    }
+
+    function addSlider(controller, name, value, minValue, maxValue) {
+        var existing = null;
+        try { existing = controller.effect(name); } catch (e) {}
+        var fx = existing || controller.Effects.addProperty("ADBE Slider Control");
+        fx.name = name;
+        var slider = fx.property("Slider");
+        slider.setValue(value);
+        try { slider.setMinimum(minValue, false); slider.setMaximum(maxValue, false); } catch (e2) {}
+        return slider;
+    }
+
+    function createCutoutRig(textValue, modeName, feather, expand) {
+        var comp = app.project.activeItem;
+        if (!comp || !(comp instanceof CompItem)) return alert("Select a composition first.");
+        var sel = comp.selectedLayers;
+        if (sel.length < 1) return alert("Select the subject layer first.");
+        var subject = sel[0];
+        if (!subject || subject.locked) return alert("Unlock the subject layer first.");
+
+        app.beginUndoGroup("GHXZ Cutout Rig");
+        try {
+            // Text layer sits at the bottom of the stack, behind the subject.
+            var textLayer = comp.layers.addText(textValue || "UNSTOPPABLE");
+            textLayer.name = "GHXZ_CUTOUT_TEXT";
+            var doc = textLayer.property("Source Text").value;
+            doc.fontSize = Math.round(comp.height * 0.095);
+            doc.fillColor = [1, 1, 1];
+            doc.font = "Arial-BoldMT";
+            doc.justification = ParagraphJustification.CENTER_JUSTIFY;
+            textLayer.property("Source Text").setValue(doc);
+            textLayer.position.setValue([comp.width / 2, comp.height * 0.38]);
+            textLayer.moveToEnd(); // below everything
+            textLayer.label = 11;
+
+            // Controller null with real expression sliders.
+            var ctrl = findOrCreateController(comp, "GHXZ_CUTOUT_CONTROLS");
+            addSlider(ctrl, "Feather", feather, 0, 20);
+            addSlider(ctrl, "Expand", expand, -8, 12);
+            addSlider(ctrl, "Opacity", 100, 0, 100);
+            addSlider(ctrl, "Text Y", comp.height * 0.38, 0, comp.height);
+
+            textLayer.property("Position").expression =
+                "var c=thisComp.layer('GHXZ_CUTOUT_CONTROLS');" +
+                "var y=c.effect('Text Y')('Slider');[value[0],y];";
+            textLayer.opacity.expression =
+                "thisComp.layer('GHXZ_CUTOUT_CONTROLS').effect('Opacity')('Slider');";
+
+            // Duplicate the subject as the cutout fill and key its background.
+            var fill = subject.duplicate();
+            fill.name = "GHXZ_CUTOUT_SUBJECT";
+            fill.moveToBeginning();
+            fill.label = 9;
+
+            var choker = tryAddEffect(fill, ["ADBE Simple Choker", "Simple Choker"]);
+            if (!choker) {
+                textLayer.remove();
+                throw new Error("Simple Choker is unavailable in this AE version.");
+            }
+            try {
+                choker.property("Choke Matte").expression =
+                    "var c=thisComp.layer('GHXZ_CUTOUT_CONTROLS');" +
+                    "c.effect('Expand')('Slider') - c.effect('Feather')('Slider')*0.25;";
+            } catch (chokeErr) {}
+
+            var keyed = false;
+            if (modeName === "Luma Key") {
+                var luma = tryAddEffect(fill, ["ADBE Luma Key", "ADBE Extract", "ADBE Color Key"]);
+                if (luma) {
+                    try { luma.property("Key Color").setValue([0, 0, 0]); } catch (lumaErr) {}
+                    keyed = true;
+                }
+            } else if (modeName === "Matte Layer" && sel.length > 1) {
+                var setMatte = tryAddEffect(fill, ["ADBE Set Matte3", "ADBE Set Matte"]);
+                if (setMatte) {
+                    try { setMatte.property("Take Matte From Layer").setValue(sel[1].index); } catch (smErr) {}
+                    keyed = true;
+                }
+            } else {
+                var keylight = tryAddEffect(fill, ["ADBE Keylight 1.2", "ADBE Color Key"]);
+                if (keylight) {
+                    try {
+                        keylight.property("Screen Colour").setValue([0, 1, 0]);
+                        keylight.property("Screen Gain").setValue(100);
+                    } catch (klErr) {}
+                    keyed = true;
+                }
+            }
+            if (!keyed) {
+                // Native fallback: a track matte using the original subject so the
+                // rig still renders text behind an isolated silhouette.
+                try {
+                    fill.trackMatteType = TrackMatteType.ALPHA;
+                } catch (tmErr) {}
+            }
+
+            textLayer.moveBefore(fill);
+            alert("Cutout rig built.\nText: " + textLayer.name +
+                  "\nFill: " + fill.name +
+                  "\nMode: " + modeName +
+                  "\nFeather/Expand/Opacity/Text Y sliders are on GHXZ_CUTOUT_CONTROLS.");
+        } catch (err) {
+            alert("Cutout rig error: " + err.toString());
+        }
+        app.endUndoGroup();
+    }
+
+    // =========================================================================
+    // 10. EXPRESSION SLIDER RIG FOR SELECTED LAYERS
+    // =========================================================================
+    function applyExpressionSliderRig(values) {
+        var comp = app.project.activeItem;
+        if (!comp || !(comp instanceof CompItem)) return alert("Select a composition first.");
+        var sel = comp.selectedLayers;
+        if (sel.length < 1) return alert("Select one or more video layers first.");
+
+        app.beginUndoGroup("GHXZ Expression Sliders");
+        try {
+            var ctrl = findOrCreateController(comp, "GHXZ_FX_CONTROLS");
+            addSlider(ctrl, "Shake Amp", values.shakeAmp, 0, 80);
+            addSlider(ctrl, "Shake Freq", values.shakeFreq, 1, 30);
+            addSlider(ctrl, "Zoom Punch", values.punch, 0, 60);
+            addSlider(ctrl, "Flash", values.flash, 0, 4);
+            addSlider(ctrl, "Micro Drift", values.drift, 0, 20);
+
+            var positionExpr =
+                "var c=thisComp.layer('GHXZ_FX_CONTROLS');" +
+                "var amp=c.effect('Shake Amp')('Slider');" +
+                "var freq=c.effect('Shake Freq')('Slider');" +
+                "var drift=c.effect('Micro Drift')('Slider');" +
+                "var n=0;if(marker.numKeys>0){n=marker.nearestKey(time).index;if(marker.key(n).time>time)n--;}" +
+                "var dx=drift*Math.sin(time*1.7);" +
+                "var dy=drift*0.6*Math.cos(time*1.3);" +
+                "if(n>0){var t=time-marker.key(n).time;" +
+                "dx+=Math.sin(freq*t*2*Math.PI)*amp*Math.exp(-5.5*t);" +
+                "dy+=Math.cos(freq*t*2*Math.PI)*amp*0.7*Math.exp(-5.5*t);}" +
+                "value+[dx,dy];";
+
+            var scaleExpr =
+                "var c=thisComp.layer('GHXZ_FX_CONTROLS');" +
+                "var punch=c.effect('Zoom Punch')('Slider');" +
+                "var n=0;if(marker.numKeys>0){n=marker.nearestKey(time).index;if(marker.key(n).time>time)n--;}" +
+                "var s=0;if(n>0){var t=time-marker.key(n).time;s=punch*Math.exp(-6.5*t);}" +
+                "value+[s,s];";
+
+            for (var i = 0; i < sel.length; i++) {
+                var layer = sel[i];
+                tryAddEffect(layer, ["ADBE Motion Tile"]);
+                var mt = null;
+                try { mt = layer.effect("Motion Tile"); } catch (e) {}
+                if (mt) {
+                    try {
+                        mt.property("Output Width").setValue(200);
+                        mt.property("Output Height").setValue(200);
+                        mt.property("Mirror Edges").setValue(true);
+                    } catch (mtErr) {}
+                }
+                layer.property("Position").expression = positionExpr;
+                layer.property("Scale").expression = scaleExpr;
+                // Bind any existing flash layers to the Flash slider.
+                if (layer.name.indexOf("FLASH_") === 0) {
+                    try {
+                        var exposure = layer.effect("Exposure").property("Exposure");
+                        exposure.expression = "thisComp.layer('GHXZ_FX_CONTROLS').effect('Flash')('Slider');";
+                    } catch (flashErr) {}
+                }
+            }
+
+            alert("Expression sliders created on GHXZ_FX_CONTROLS.\n" +
+                  "Shake Amp, Shake Freq, Zoom Punch, Flash and Micro Drift now drive " +
+                  sel.length + " selected layer(s).");
+        } catch (err) {
+            alert("Expression slider error: " + err.toString());
+        }
+        app.endUndoGroup();
     }
 
     // Build UI
