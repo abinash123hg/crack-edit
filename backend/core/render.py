@@ -546,10 +546,10 @@ def render_video(
         # Studio watermark
         brand = str(studio.get("watermark_brand") or "").strip()[:40]
         if brand:
-            style = str(studio.get("watermark_style") or "subtle").lower()
-            if style in ("bold", "chroma_red_green"):
+            watermark_style = str(studio.get("watermark_style") or "subtle").lower()
+            if watermark_style in ("bold", "chroma_red_green"):
                 chain.append(_draw(brand.upper(), 26, "white@0.92", x="w*0.06", y="h*0.92"))
-            elif style == "neon":
+            elif watermark_style == "neon":
                 chain.append(
                     _draw(
                         brand.upper(),
@@ -786,6 +786,9 @@ def render_video(
     speed_ramp = _build_speed_ramp(plan, per_segment_ramps, duration)
     speed_info: dict[str, Any] = {"enabled": False}
     if speed_ramp and apply_speed_ramp:
+        easing = str(plan.get("speed_ramp_easing") or "smoothstep").lower()
+        if easing not in ("smoothstep", "bezier", "damped"):
+            easing = "smoothstep"
         try:
             speed_info = apply_speed_ramp(
                 output,
@@ -796,6 +799,7 @@ def render_video(
                     "preset": preset,
                     "crf": crf,
                 },
+                easing=easing,
             )
             if speed_info.get("enabled"):
                 used = {"encoder": "libx264", "args": [], "hardware": False}

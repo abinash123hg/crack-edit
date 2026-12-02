@@ -133,12 +133,19 @@ class SyntheticClipE2E(unittest.TestCase):
                 for token in ("zoompan=", "eq=brightness", "rgbashift=",
                               "lenscorrection=", "rotate=", "hflip="):
                     self.assertIn(token, chain, f"{style}: {token}")
+                camera_validation = result["camera_fx"].get("validation") or {}
+                self.assertTrue(camera_validation.get("valid"), f"{style}: {camera_validation}")
+                self.assertLessEqual(
+                    float(camera_validation.get("max_rotation_seconds") or 0.0), 0.3, style
+                )
 
-                # Grade + text finish pass ran.
+                # Grade + text finish pass ran through the text-template builder
+                # (not the legacy drawtext fallback).
                 finish = result.get("finish") or {}
                 self.assertTrue(finish.get("applied"), style)
                 self.assertTrue(finish.get("grade"), style)
                 self.assertTrue(finish.get("text"), style)
+                self.assertFalse(finish.get("fallback_text"), style)
 
                 # Real audio mastering (ducking chain + SFX + two-pass loudness).
                 mix = mix_audio_tracks(
@@ -155,6 +162,18 @@ class SyntheticClipE2E(unittest.TestCase):
                 self.assertLessEqual(abs(float(loud["measured_lufs"]) + 14.0), 1.0, style)
                 self.assertLessEqual(float(loud["measured_tp"]), -1.0, style)
 
+                # The project QA gate runs against the real render with its
+                # shipped thresholds (never loosened here).
+                from tools.qa.gate import evaluate_video
+
+                report = evaluate_video(
+                    out, plan, beats=beats, bass_hits=bass,
+                    report_path=self.root / f"{style}-qa.json",
+                )
+                self.assertEqual(report["status"], "PASS", f"{style}: {report['failures']}")
+                self.assertEqual(report["checks"]["black_frames"]["value"], 0.0, style)
+                self.assertGreaterEqual(report["metrics"]["cut_to_onset_sync_pct"], 85.0, style)
+
 
 class ApiTextFieldCoverage(unittest.TestCase):
     FRONTEND_FIELDS = (
@@ -164,14 +183,19 @@ class ApiTextFieldCoverage(unittest.TestCase):
         "sync_text_to_beats",
     )
 
-    def test_every_frontend_text_field_is_accepted_by_every_render_endpoint(self):
+    def test_every_frontend_form_field_is_accepted_by_the_render_endpoint(self):
         from backend import app as appmod
 
         frontend = Path(__file__).resolve().parents[1] / "frontend" / "app.js"
         source = frontend.read_text(encoding="utf-8")
-        sent = set(re.findall(r'data\.append\("([a-z_]+)"', source))
+        sent = sorted(set(re.findall(r'data\.append\("([a-z_]+)"', source)))
+        self.assertTrue(sent, "frontend sends no form fields")
         for field in self.FRONTEND_FIELDS:
             self.assertIn(field, sent, f"frontend no longer sends {field}")
+
+        render_params = inspect.signature(appmod.render).parameters
+        ignored = [field for field in sent if field not in render_params]
+        self.assertEqual(ignored, [], f"/api/render ignores frontend fields: {ignored}")
 
         for endpoint in (appmod.analyze, appmod.render, appmod.edit):
             params = inspect.signature(endpoint).parameters
@@ -214,6 +238,158 @@ class FallbackCoverage(unittest.TestCase):
             info = render.detect_hardware_encoder()
         self.assertEqual(info["encoder"], "libx264")
         self.assertFalse(info["hardware"])
+
+
+class ApiRenderPathE2E(unittest.TestCase):
+    """The /api/render endpoint itself must drive every new feature."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not _ffmpeg():
+            raise unittest.SkipTest("FFmpeg is required for e2e render tests")
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.root = Path(cls.temp.name)
+        cls.clip = cls.root / "clip.mp4"
+        cls.music = cls.root / "music.wav"
+        _make_clip(cls.clip, 3.0)
+        _write_click_track(cls.music, 3.0)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def test_render_endpoint_drives_text_speed_camera_grade_and_audio(self):
+        from fastapi.testclient import TestClient
+
+        from backend import app as appmod
+
+        client = TestClient(appmod.app)
+        with self.clip.open("rb") as video, self.music.open("rb") as music:
+            response = client.post(
+                "/api/render",
+                files={
+                    "video": ("clip.mp4", video, "video/mp4"),
+                    "audio": ("music.wav", music, "audio/wav"),
+                },
+                data={
+                    "prompt": "fast beat sync speed ramp impact flash",
+                    "style": "velocity_punch",
+                    "niche": "velocity_punch",
+                    "performance_mode": "student",
+                    "quality": "480p",
+                    "hardware_accel": "false",
+                    "reframe": "false",
+                    "video_text": "API TEXT",
+                    "text_template": "cyber_decode",
+                    "text_placement": "top_header",
+                    "sync_text_to_beats": "true",
+                    "enable_bezier_ramp": "true",
+                },
+            )
+        self.assertEqual(response.status_code, 200, response.text[:600])
+        body = response.json()
+
+        # Item 6: the four frontend text fields reach the validated plan.
+        self.assertEqual(body["plan"]["video_text"], "API TEXT")
+        self.assertEqual(body["plan"]["text_template"], "cyber_decode")
+        self.assertEqual(body["plan"]["text_placement"], "top_header")
+        self.assertTrue(body["plan"]["sync_text_to_beats"])
+        self.assertEqual(body["text"]["video_text"], "API TEXT")
+        self.assertEqual(body["text"]["template"], "cyber_decode")
+
+        performance = body["performance"]
+        # Items 4 + 5: real grade and text-template passes ran on the render.
+        self.assertTrue(performance["finish"]["applied"])
+        self.assertTrue(performance["finish"]["grade"])
+        self.assertTrue(performance["finish"]["text"])
+        self.assertFalse(performance["finish"]["fallback_text"])
+        # Item 2: the plan.speed_ramp was applied, with the frontend easing.
+        self.assertTrue(performance["speed_ramp"]["enabled"])
+        self.assertEqual(performance["speed_ramp"]["easing"], "bezier")
+        # Item 3: bass camera suite ran on the analysed bass hits.
+        self.assertTrue(body["beats"]["bass_hits"])
+        self.assertTrue(performance["camera_fx"]["applied"])
+        self.assertTrue(performance["camera_fx"]["validation"]["valid"])
+        # Item 1: audio mastering used the real engine, not the legacy fallback.
+        self.assertTrue(
+            body["audio_mix"]["method"].startswith("sidechain+micro-sfx"),
+            body["audio_mix"],
+        )
+        self.assertTrue(body["audio_mix"]["loudness"]["applied"])
+        # The shipped QA gate passes on this API render unchanged.
+        self.assertEqual(body["qa_report"]["status"], "PASS", body["qa_report"]["failures"])
+
+        download = client.get(body["download_url"])
+        self.assertEqual(download.status_code, 200)
+        self.assertGreater(len(download.content), 1000)
+
+
+class PerSegmentSpeedRampE2E(unittest.TestCase):
+    """Per-segment speed_keyframes must survive validation and reach render."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not _ffmpeg():
+            raise unittest.SkipTest("FFmpeg is required for e2e render tests")
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.root = Path(cls.temp.name)
+        cls.clip = cls.root / "clip.mp4"
+        _make_clip(cls.clip, 4.0)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def test_segment_keyframes_survive_validation_and_render(self):
+        keyframes = [
+            {"time": 0.0, "speed": 1.0},
+            {"time": 0.5, "speed": 2.0},
+            {"time": 1.0, "speed": 1.0},
+        ]
+        plan = build_plan(4.0, "beat sync", [], style="saas_motion")
+        self.assertGreaterEqual(len(plan["segments"]), 2)
+        plan["speed_ramp"] = None
+        for segment in plan["segments"]:
+            segment["speed_keyframes"] = [dict(point) for point in keyframes]
+
+        checked = validate_edit_plan(plan, 4.0)
+        self.assertEqual(checked["segments"][0]["speed_ramp"]["keyframes"], keyframes)
+        self.assertEqual(len(checked["segments"][1]["speed_ramp"]["keyframes"]), 3)
+
+        out = self.root / "segment-ramp.mp4"
+        result = render.render_video(
+            self.clip, None, out, checked, "student",
+            quality="480p", hardware_accel=False, output_fps=12,
+        )
+        self.assertTrue(result["speed_ramp"]["enabled"], result["speed_ramp"])
+        self.assertEqual(result["speed_ramp"]["easing"], "smoothstep")
+        self.assertAlmostEqual(result["duration"], 4.0, delta=0.3)
+
+    def test_segment_keyframes_are_rejected_when_invalid(self):
+        plan = build_plan(4.0, "beat sync", [], style="saas_motion")
+        plan["segments"][0]["speed_ramp"] = {
+            "enabled": True,
+            "keyframes": [{"time": 0.0, "speed": 9.0}, {"time": 1.0, "speed": 1.0}],
+        }
+        with self.assertRaises(Exception):
+            validate_edit_plan(plan, 4.0)
+
+
+class TextFallbackTests(unittest.TestCase):
+    def test_missing_text_helper_falls_back_to_drawtext(self):
+        plan = {
+            "video_text": "FALLBACK TEXT",
+            "duration": 4.0,
+            "text_template": "royal_gold",
+            "text_placement": "center_3d",
+            "enable_grade": False,
+        }
+        with mock.patch.object(render, "build_text_filtergraph", None), \
+                mock.patch.object(render, "check_text_layout", None):
+            graph, info = render._build_finish_graph(plan, 1920, 4.0)
+        self.assertIn("drawtext=", graph)
+        self.assertTrue(info["text"])
+        self.assertTrue(info["fallback_text"])
 
 
 if __name__ == "__main__":

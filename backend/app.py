@@ -283,6 +283,13 @@ def _apply_text_options(
     return plan
 
 
+def _apply_speed_options(plan: dict, enable_bezier_ramp: bool) -> dict:
+    """Consume the frontend's bezier-ramp toggle into the render plan."""
+    plan["enable_bezier_ramp"] = bool(enable_bezier_ramp)
+    plan["speed_ramp_easing"] = "bezier" if enable_bezier_ramp else "smoothstep"
+    return plan
+
+
 def _build_analysis_response(
     job_id: str,
     folder: Path,
@@ -407,6 +414,7 @@ async def analyze(
     text_template: str = Form(""),
     text_placement: str = Form(""),
     sync_text_to_beats: bool | None = Form(None),
+    enable_bezier_ramp: bool = Form(False),
 ):
     _cleanup_old_jobs()
     job_id = str(uuid.uuid4())[:12]
@@ -423,6 +431,7 @@ async def analyze(
             plan, video_text, text_template, text_placement,
             sync_text_to_beats, beats_info.get("beats") or [],
         )
+        plan = _apply_speed_options(plan, enable_bezier_ramp)
         return _build_analysis_response(
             job_id, folder, source, duration, clip_count, audio_path,
             beats_info, plan, studio,
@@ -466,6 +475,7 @@ async def render(
     text_template: str = Form(""),
     text_placement: str = Form(""),
     sync_text_to_beats: bool | None = Form(None),
+    enable_bezier_ramp: bool = Form(False),
 ):
     _cleanup_old_jobs()
     folder = WORK / job_id if job_id else WORK / str(uuid.uuid4())[:12]
@@ -507,6 +517,7 @@ async def render(
             edit_plan, video_text, text_template, text_placement,
             sync_text_to_beats, beats_info.get("beats") or [],
         )
+        edit_plan = _apply_speed_options(edit_plan, enable_bezier_ramp)
         edit_plan = validate_edit_plan(edit_plan, duration)
 
         render_source = source
@@ -666,6 +677,7 @@ async def edit(
     text_template: str = Form(""),
     text_placement: str = Form(""),
     sync_text_to_beats: bool | None = Form(None),
+    enable_bezier_ramp: bool = Form(False),
 ):
     _cleanup_old_jobs()
     job_id = str(uuid.uuid4())[:12]
@@ -698,6 +710,7 @@ async def edit(
             edit_plan, video_text, text_template, text_placement,
             sync_text_to_beats, beats_info.get("beats") or [],
         )
+        edit_plan = _apply_speed_options(edit_plan, enable_bezier_ramp)
         edit_plan = validate_edit_plan(edit_plan, duration)
         studio = _studio_payload(
             watermark_brand, watermark_style, camera_mode, cutout_mode,

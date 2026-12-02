@@ -149,13 +149,42 @@ def _balance_cuts_to_bass(
     return balanced
 
 
-def _enforce_hook_and_first_cut(cuts: list[float], duration: float) -> list[float]:
+def _snap_to_rhythm(
+    point: float,
+    onsets: Sequence[float],
+    bass_hits: Sequence[float],
+    deadline: float,
+) -> float:
+    """Snap an enforced cut onto the rhythmic grid inside its deadline.
+
+    Retention cuts must exist before their deadline, but a cut placed at the
+    deadline itself is usually off the beat and drags onset/bass sync down.
+    Prefer the latest onset that still satisfies the deadline, then the latest
+    bass hit, and only fall back to the raw deadline when no hit exists.
+    """
+    beats = [float(b) for b in onsets if 0.0 < float(b) <= deadline]
+    if beats:
+        return round(max(beats), 3)
+    bass = [float(b) for b in bass_hits if 0.0 < float(b) <= deadline]
+    if bass:
+        return round(max(bass), 3)
+    return round(point, 3)
+
+
+def _enforce_hook_and_first_cut(
+    cuts: list[float],
+    duration: float,
+    onsets: Sequence[float] = (),
+    bass_hits: Sequence[float] = (),
+) -> list[float]:
     """Guarantee a hook and first cut inside the retention deadlines."""
     extra: list[float] = []
     if duration >= 0.8 and not any(c <= HOOK_DEADLINE for c in cuts):
-        extra.append(min(HOOK_DEADLINE, max(0.1, duration * 0.5)))
+        hook = min(HOOK_DEADLINE, max(0.1, duration * 0.5))
+        extra.append(_snap_to_rhythm(hook, onsets, bass_hits, HOOK_DEADLINE))
     if duration >= 0.8 and not any(c <= FIRST_CUT_DEADLINE for c in cuts + extra):
-        extra.append(min(FIRST_CUT_DEADLINE, max(0.1, duration * 0.75)))
+        first = min(FIRST_CUT_DEADLINE, max(0.1, duration * 0.75))
+        extra.append(_snap_to_rhythm(first, onsets, bass_hits, FIRST_CUT_DEADLINE))
     merged = _dedupe_sorted(cuts + extra)
     return [c for c in merged if MIN_SHOT_SECONDS < c < duration - 0.02] or merged
 
@@ -458,7 +487,9 @@ def build_plan(
 
     # ---- Retention enforcement -------------------------------------------
     if fast or duration >= 1.2:
-        cut_grid = _enforce_hook_and_first_cut(cut_grid, duration)
+        cut_grid = _enforce_hook_and_first_cut(
+            cut_grid, duration, beats, bass_hits or []
+        )
     if bass_hits:
         cut_grid = _balance_cuts_to_bass(cut_grid, bass_hits)
     max_shot = min(MAX_SHOT_SECONDS, float(niche_params.get("max_shot_seconds", MAX_SHOT_SECONDS)))
@@ -504,6 +535,46 @@ def build_plan(
         write_retention_plan(plan, retention_path)
         plan["retention_plan_path"] = str(retention_path)
     return plan
+
+
+ALLOWED_SEGMENT_TRANSITIONS = {
+    "cut", "fade", "dissolve", "wipe", "slide", "iris", "tv_close", "glitch",
+}
+
+
+def _clean_segment_speed_ramp(value: Any, index: int) -> dict[str, Any]:
+    """Validate a per-segment speed ramp / keyframe list without dropping it.
+
+    Segment keyframes are expressed in 0..1 segment-local time and are
+    projected onto the global timeline by the renderer.
+    """
+    if isinstance(value, dict):
+        if value.get("enabled") is False:
+            return {"enabled": False, "keyframes": []}
+        value = value.get("keyframes")
+    if not isinstance(value, list) or not 2 <= len(value) <= 12:
+        raise MediaError(f"Segment {index + 1} speed ramp needs 2 to 12 keyframes.")
+    previous_time = -1.0
+    cleaned: list[dict[str, float]] = []
+    for keyframe in value:
+        if not isinstance(keyframe, dict):
+            raise MediaError(f"Segment {index + 1} speed-ramp keyframe is invalid.")
+        try:
+            point = float(keyframe["time"])
+            speed = float(keyframe["speed"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise MediaError(f"Segment {index + 1} speed-ramp values are invalid.") from exc
+        if not math.isfinite(point) or not math.isfinite(speed):
+            raise MediaError(f"Segment {index + 1} speed-ramp values must be finite numbers.")
+        if point < 0 or point > 1 or point <= previous_time or speed < 0.25 or speed > 4.0:
+            raise MediaError(
+                f"Segment {index + 1} speed-ramp keyframes must be ordered from 0-1 with speeds from 0.25x-4x."
+            )
+        previous_time = point
+        cleaned.append({"time": point, "speed": speed})
+    if abs(cleaned[0]["time"]) > 1e-6 or abs(cleaned[-1]["time"] - 1.0) > 1e-6:
+        raise MediaError(f"Segment {index + 1} speed-ramp keyframes must cover the complete segment.")
+    return {"enabled": True, "keyframes": cleaned}
 
 
 def validate_edit_plan(plan: dict[str, Any], source_duration: float) -> dict[str, Any]:
@@ -594,10 +665,37 @@ def validate_edit_plan(plan: dict[str, Any], source_duration: float) -> dict[str
     clean["duration"] = round(duration, 3)
     clean["transition"] = transition
     clean["effects"] = list(dict.fromkeys(effects))
-    clean["segments"] = [
-        {"start": round(float(item["start"]), 3), "end": round(float(item["end"]), 3)}
-        for item in segments
-    ]
+    clean_segments: list[dict[str, Any]] = []
+    for index, item in enumerate(segments):
+        entry: dict[str, Any] = {
+            "start": round(float(item["start"]), 3),
+            "end": round(float(item["end"]), 3),
+        }
+        segment_effects = item.get("effects")
+        if segment_effects is not None:
+            if not isinstance(segment_effects, list) or any(
+                not isinstance(effect, str) or effect not in allowed_effects
+                for effect in segment_effects
+            ):
+                raise MediaError("Timeline segment contains an unsupported effect.")
+            entry["effects"] = list(dict.fromkeys(segment_effects))
+        segment_transition = item.get("transition")
+        if segment_transition is not None:
+            if (
+                not isinstance(segment_transition, str)
+                or segment_transition not in ALLOWED_SEGMENT_TRANSITIONS
+            ):
+                raise MediaError("Timeline segment uses an unsupported transition.")
+            entry["transition"] = segment_transition
+        # Per-segment speed ramps drive render_video()'s global ramp pass; they
+        # must survive validation or the feature never reaches the render path.
+        segment_ramp = item.get("speed_ramp")
+        if segment_ramp is None:
+            segment_ramp = item.get("speed_keyframes")
+        if segment_ramp is not None:
+            entry["speed_ramp"] = _clean_segment_speed_ramp(segment_ramp, index)
+        clean_segments.append(entry)
+    clean["segments"] = clean_segments
     return clean
 
 
@@ -613,4 +711,5 @@ __all__ = [
     "build_retention_plan",
     "write_retention_plan",
     "snap_cuts_to_bass",
+    "ALLOWED_SEGMENT_TRANSITIONS",
 ]
