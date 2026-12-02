@@ -1,12 +1,12 @@
 {
   "name": "crack-edit",
   "version": "0.7.1",
-  "description": "Local CPU-based short-form video editing with beat-aware cuts, smooth speed ramps, creator effects, audio finishing and vertical MP4 export.",
+  "description": "Local CPU-based short-form video editing with niche presets, beat-aware cuts, cutout modes, smooth speed ramps, creator camera FX, audio finishing, vertical MP4 export and an automated QA gate.",
   "author": {
     "name": "Abinash Swain"
   },
   "repository": "https://github.com/abinash123hg/crack-edit",
   "license": "MIT",
-  "keywords": ["video-editing", "ffmpeg", "reels", "short-form-video", "speed-ramping"],
+  "keywords": ["video-editing", "ffmpeg", "reels", "short-form-video", "speed-ramping", "niche-presets", "qa-gate", "cutout"],
   "skills": ["./skills/"]
 }
