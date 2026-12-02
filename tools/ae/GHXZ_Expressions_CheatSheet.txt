@@ -174,6 +174,74 @@ time * 180;
 12 + wiggle(4, 6);
 
 --------------------------------------------------------------------
+11. SLIDER-DRIVEN BEAT SHAKE (GHXZ_FX_CONTROLS)
+    Property: Position
+--------------------------------------------------------------------
+// The toolkit's "Expression Sliders" button creates GHXZ_FX_CONTROLS.
+// These sliders let you retune the look without editing code.
+var c = thisComp.layer("GHXZ_FX_CONTROLS");
+var amp = c.effect("Shake Amp")("Slider");
+var freq = c.effect("Shake Freq")("Slider");
+var drift = c.effect("Micro Drift")("Slider");
+var n = 0;
+if (marker.numKeys > 0) {
+  n = marker.nearestKey(time).index;
+  if (marker.key(n).time > time) n--;
+}
+var dx = drift * Math.sin(time * 1.7);
+var dy = drift * 0.6 * Math.cos(time * 1.3);
+if (n > 0) {
+  var t = time - marker.key(n).time;
+  dx += Math.sin(freq * t * 2 * Math.PI) * amp * Math.exp(-5.5 * t);
+  dy += Math.cos(freq * t * 2 * Math.PI) * amp * 0.7 * Math.exp(-5.5 * t);
+}
+value + [dx, dy];
+
+--------------------------------------------------------------------
+12. SLIDER-DRIVEN ZOOM PUNCH (GHXZ_FX_CONTROLS)
+    Property: Scale
+--------------------------------------------------------------------
+var c = thisComp.layer("GHXZ_FX_CONTROLS");
+var punch = c.effect("Zoom Punch")("Slider");
+var n = 0;
+if (marker.numKeys > 0) {
+  n = marker.nearestKey(time).index;
+  if (marker.key(n).time > time) n--;
+}
+var s = 0;
+if (n > 0) {
+  var t = time - marker.key(n).time;
+  s = punch * Math.exp(-6.5 * t);
+}
+value + [s, s];
+
+--------------------------------------------------------------------
+13. CUTOUT TEXT POSITION + OPACITY SLIDERS
+    Property: Position / Opacity on GHXZ_CUTOUT_TEXT
+--------------------------------------------------------------------
+// Position: center X stays put, Y comes from the Text Y slider.
+var c = thisComp.layer("GHXZ_CUTOUT_CONTROLS");
+var y = c.effect("Text Y")("Slider");
+[value[0], y];
+
+// Opacity: bind to the same controller.
+thisComp.layer("GHXZ_CUTOUT_CONTROLS").effect("Opacity")("Slider");
+
+--------------------------------------------------------------------
+14. SAFE-ZONE WATERMARK POSITION (top 14% / bottom 22% / right 12%)
+    Property: Position
+--------------------------------------------------------------------
+var marginX = thisComp.width * 0.12;
+var topSafe = thisComp.height * 0.14;
+var bottomSafe = thisComp.height * 0.78;
+var box = sourceRectAtTime(time, false);
+var x = thisComp.width - marginX - box.width / 2;
+var y = bottomSafe - box.height / 2;
+x = Math.max(box.width / 2, Math.min(x, thisComp.width - marginX - box.width / 2));
+y = Math.max(topSafe + box.height / 2, Math.min(y, bottomSafe - box.height / 2));
+[x, y];
+
+--------------------------------------------------------------------
 TIPS
 --------------------------------------------------------------------
 • Always add Motion Tile (Output 200%, Mirror Edges ON) before heavy
