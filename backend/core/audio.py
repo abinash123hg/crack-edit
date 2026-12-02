@@ -1,12 +1,22 @@
 from __future__ import annotations
 
 import math
+import statistics
 import subprocess
+import wave
 from array import array
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
-# Optional: librosa for beat + bass detection
+try:
+    import numpy as np
+    HAS_NUMPY = True
+except ImportError:  # pragma: no cover - numpy is a base dependency
+    np = None  # type: ignore
+    HAS_NUMPY = False
+
+# Optional: librosa for beat + bass detection.  The numpy implementation below
+# is always available as a native fallback.
 try:
     import librosa
     HAS_LIBROSA = True
@@ -16,77 +26,153 @@ except ImportError:
 from .media import MediaError, require_binary
 
 
+# ---------------------------------------------------------------------------
+# Decoding / analysis helpers
+# ---------------------------------------------------------------------------
+
 def _decode_pcm_mono(path: Path, sample_rate: int = 11025, max_seconds: int = 60) -> tuple[list[float], int]:
     """Decode audio to mono PCM samples using ffmpeg."""
+    if max_seconds and max_seconds > 0:
+        trim = ["-t", f"{float(max_seconds):.3f}"]
+    else:
+        trim = []
     cmd = [
-        "ffmpeg", "-y", "-i", str(path),
+        "ffmpeg", "-y", "-v", "error", "-i", str(path),
         "-vn", "-ac", "1", "-ar", str(sample_rate),
-        "-f", "s16le", "-"
+        *trim, "-f", "s16le", "-"
     ]
     try:
         proc = subprocess.run(cmd, capture_output=True, timeout=120)
         if proc.returncode != 0:
-            raise MediaError("ffmpeg audio decode failed")
-    except subprocess.TimeoutExpired:
-        raise MediaError("ffmpeg audio decode timed out")
-    pcm = array("h", proc.stdout[: len(proc.stdout) - (len(proc.stdout) % 2)])
-    samples = [x / 32768.0 for x in pcm]
-    return samples, sample_rate
+            detail = (proc.stderr or b"").decode("utf-8", "replace").strip()[-400:]
+            raise MediaError(f"ffmpeg audio decode failed: {detail}")
+    except subprocess.TimeoutExpired as exc:
+        raise MediaError("ffmpeg audio decode timed out") from exc
+    raw = proc.stdout[: len(proc.stdout) - (len(proc.stdout) % 2)]
+    pcm = array("h", raw)
+    return [x / 32768.0 for x in pcm], sample_rate
 
 
-def _spectral_flux_onsets(pcm: list[float], sample_rate: int, threshold: float = 0.05) -> list[float]:
-    """Detect onsets using spectral flux (numpy-only fallback)."""
-    import numpy as np
-    n = len(pcm)
-    if n < 100:
-        return []
-    arr = np.array(pcm, dtype=np.float32)
-    frame_size = int(sample_rate * 0.05)
-    hop_size = int(sample_rate * 0.025)
-    n_frames = (n - frame_size) // hop_size
-    if n_frames < 2:
-        return []
-    magnitudes = []
-    for i in range(n_frames):
-        frame = arr[i * hop_size: i * hop_size + frame_size]
-        mag = np.sqrt(frame ** 2).sum()
-        magnitudes.append(mag)
-    magnitudes = np.array(magnitudes)
-    flux = np.zeros_like(magnitudes[:-1])
-    for i in range(1, len(magnitudes)):
-        flux[i - 1] = np.maximum(0, magnitudes[i] - magnitudes[i - 1])
-    median_flux = np.median(flux)
-    thr = max(threshold, median_flux * 1.5)
-    timestamps = []
-    for i, f in enumerate(flux):
-        if f > thr:
-            timestamps.append(round((i * hop_size + frame_size / 2) / sample_rate, 3))
-    return timestamps
-
-
-def _bass_energy_timestamps(pcm: list[float], sample_rate: int, threshold: float = 0.3) -> list[float]:
-    """Detect bass hit timestamps using below-150 Hz energy."""
-    import numpy as np
-    arr = np.array(pcm, dtype=np.float32)
+def _spectral_flux_onsets(pcm: Sequence[float], sample_rate: int, threshold: float = 0.05) -> list[float]:
+    """Detect onsets using spectral flux with adaptive thresholding."""
+    if not HAS_NUMPY:
+        return _energy_onsets_fallback(pcm, sample_rate, threshold)
+    arr = np.asarray(pcm, dtype=np.float32)
     n = len(arr)
-    if n < sample_rate:
+    if n < 256:
         return []
-    win = int(sample_rate / 150.0)
-    if win < 3:
-        win = 3
-    env = np.abs(arr)
-    kernel = np.ones(win) / win
-    env = np.convolve(env, kernel, mode="same")
-    med = np.median(env)
-    prominence = env - med
-    min_dt = 0.15
-    min_samples = int(min_dt * sample_rate)
-    peaks = []
-    for i in range(min_samples, len(env) - min_samples):
-        if prominence[i] > threshold * med and env[i] > env[i-min_samples] and env[i] > env[i+min_samples]:
-            peaks.append(i)
-    timestamps = [round(i / sample_rate, 3) for i in peaks]
-    return timestamps
+    frame_size = max(64, int(sample_rate * 0.046))
+    hop_size = max(32, int(sample_rate * 0.011))
+    if n <= frame_size:
+        return []
+    window = np.hanning(frame_size).astype(np.float32)
+    n_frames = 1 + (n - frame_size) // hop_size
+    if n_frames < 3:
+        return []
+    # FFT magnitudes per frame
+    frames = np.lib.stride_tricks.as_strided(
+        arr, shape=(n_frames, frame_size),
+        strides=(arr.strides[0] * hop_size, arr.strides[0]), writeable=False,
+    )
+    magnitudes = np.abs(np.fft.rfft(frames * window, axis=1))
+    flux = np.zeros(n_frames, dtype=np.float32)
+    diff = np.diff(magnitudes, axis=0)
+    flux[1:] = np.maximum(diff, 0.0).sum(axis=1)
+    if not np.any(flux):
+        return []
+    median = float(np.median(flux))
+    spread = float(np.std(flux))
+    adaptive = median + max(threshold, 1.15) * max(spread, 1e-6)
+    times: list[float] = []
+    last = -1e9
+    min_gap = 0.12
+    for i in range(1, len(flux) - 1):
+        if flux[i] < adaptive:
+            continue
+        if not (flux[i] >= flux[i - 1] and flux[i] > flux[i + 1]):
+            continue
+        t = (i * hop_size + frame_size * 0.5) / sample_rate
+        if t - last < min_gap:
+            continue
+        times.append(round(t, 3))
+        last = t
+    return times
+
+
+def _energy_onsets_fallback(pcm: Sequence[float], sample_rate: int, threshold: float = 0.05) -> list[float]:
+    """Pure-python onset fallback used only when numpy is unavailable."""
+    if not pcm:
+        return []
+    frame = max(1, int(sample_rate * 0.02))
+    energies: list[float] = []
+    for i in range(0, len(pcm) - frame, frame):
+        chunk = pcm[i:i + frame]
+        energies.append(sum(abs(x) for x in chunk) / len(chunk))
+    if len(energies) < 3:
+        return []
+    mean = sum(energies) / len(energies)
+    variance = sum((e - mean) ** 2 for e in energies) / len(energies)
+    std = math.sqrt(variance)
+    out: list[float] = []
+    last = -1e9
+    for i in range(1, len(energies) - 1):
+        if energies[i] > mean + max(threshold, 1.0) * std and energies[i] > energies[i - 1]:
+            t = i * frame / sample_rate
+            if t - last >= 0.12:
+                out.append(round(t, 3))
+                last = t
+    return out
+
+
+def _bass_energy_timestamps(pcm: Sequence[float], sample_rate: int, threshold: float = 0.3) -> list[float]:
+    """Detect bass-hit timestamps from below-150 Hz energy."""
+    if not HAS_NUMPY:
+        return _energy_onsets_fallback(pcm, sample_rate, max(threshold, 0.8))
+    arr = np.asarray(pcm, dtype=np.float32)
+    n = len(arr)
+    if n < sample_rate // 2:
+        return []
+    spectrum = np.fft.rfft(arr)
+    freqs = np.fft.rfftfreq(n, d=1.0 / sample_rate)
+    spectrum[freqs > 150.0] = 0.0
+    low = np.fft.irfft(spectrum, n=n)
+    env = np.abs(low)
+    win = max(3, int(sample_rate / 150.0))
+    env = np.convolve(env, np.ones(win, dtype=np.float32) / win, mode="same")
+    median = float(np.median(env))
+    high = float(np.percentile(env, 95))
+    if high <= median:
+        return []
+    cutoff = median + max(0.05, threshold) * (high - median)
+    min_gap = int(0.18 * sample_rate)
+    peaks: list[float] = []
+    last = -min_gap
+    for i in range(1, len(env) - 1):
+        if env[i] < cutoff or i - last < min_gap:
+            continue
+        if env[i] >= env[i - 1] and env[i] > env[i + 1]:
+            peaks.append(round(i / sample_rate, 3))
+            last = i
+    return peaks
+
+
+def _tempo_from_beats(beats: Sequence[float]) -> float | None:
+    intervals = [
+        beats[i + 1] - beats[i]
+        for i in range(len(beats) - 1)
+        if 0.20 <= beats[i + 1] - beats[i] <= 2.0
+    ]
+    if len(intervals) < 2:
+        return None
+    median = statistics.median(intervals)
+    if median <= 0:
+        return None
+    bpm = 60.0 / median
+    while bpm < 60.0:
+        bpm *= 2.0
+    while bpm > 180.0:
+        bpm /= 2.0
+    return float(round(bpm))
 
 
 def analyze_beats(
@@ -96,82 +182,90 @@ def analyze_beats(
     sample_rate: int = 11025,
     use_librosa: bool | None = None,
 ) -> dict[str, Any]:
-    """Detect onsets, BPM and bass-hit timestamps from a clip."""
-    samples, sr = _decode_pcm_mono(path, sample_rate=sample_rate, max_seconds=duration)
-    duration = min(duration, len(samples) / sr)
+    """Detect onsets, BPM and bass-hit timestamps from a clip.
 
-    # ---- Librosa path (preferred) ----
+    librosa is used when installed; otherwise a numpy spectral-flux +
+    low-band-energy detector produces the same result shape.
+    """
+    samples, sr = _decode_pcm_mono(path, sample_rate=sample_rate, max_seconds=duration)
+    duration = min(float(duration), len(samples) / sr) if samples else float(duration)
+
     if (use_librosa if use_librosa is not None else HAS_LIBROSA):
         try:
             import librosa
-            y, sr2 = librosa.load(str(path), sr=sample_rate, mono=True)
+
+            # Prefer librosa's decoder, but fall back to the already-decoded PCM
+            # (soundfile cannot read some M4A/AAC files reliably).
+            try:
+                y, sr2 = librosa.load(str(path), sr=sample_rate, mono=True)
+            except Exception:
+                y = np.asarray(samples, dtype=np.float32) if HAS_NUMPY else samples
+                sr2 = sample_rate
+            if HAS_NUMPY:
+                y = np.asarray(y, dtype=np.float32)
+            if len(y) == 0:
+                raise MediaError("Empty audio stream")
+
             tempo, beats_frames = librosa.beat.beat_track(y=y, sr=sr2)
-            beats = librosa.frames_to_time(beats_frames, sr=sr2).tolist()
-            beats = [round(min(b, duration), 3) for b in beats]
-            bass_env = librosa.feature.rms(y=y, sr=sr2, fmax=150.0)[0]
-            bass_times = librosa.times_like(bass_env, sr=sr2)
-            bass_hits = []
-            threshold = np.median(bass_env) * 1.5
-            for i, val in enumerate(bass_env):
-                if val > threshold:
-                    bass_hits.append(round(bass_times[i], 3))
-            bass_hits = sorted(set(bass_hits))
-            bass_hits = [round(min(b, duration), 3) for b in bass_hits]
-            if len(beats) >= 2:
-                intervals = [beats[i+1] - beats[i] for i in range(min(len(beats)-1, len(beats)-1))]
-                if intervals:
-                    interval_median = math.median(intervals)
-                    if interval_median > 0:
-                        bpm = round(60.0 / interval_median)
-                    else:
-                        bpm = None
-                else:
-                    bpm = None
-            else:
-                bpm = None
+            beats = librosa.frames_to_time(np.asarray(beats_frames), sr=sr2).tolist()
+            beats = sorted({round(min(float(b), duration), 3) for b in beats})
+            if len(beats) < 2:
+                # A sustained tone or sparse track can defeat beat_track; use
+                # the spectral-flux onset grid instead so the shape is stable.
+                beats = _spectral_flux_onsets(
+                    y.tolist() if HAS_NUMPY else list(y), sr2
+                )
+            bass_hits = _bass_energy_timestamps(
+                y.tolist() if HAS_NUMPY else list(y), sr2
+            )
+            tempo_value = float(np.atleast_1d(tempo)[0]) if HAS_NUMPY else float(tempo)
+            bpm = int(round(tempo_value)) if tempo_value > 0 else _tempo_from_beats(beats)
+            if bpm is None:
+                bpm = _tempo_from_beats(beats)
             confidence = round(min(1.0, len(beats) / 20.0), 2)
             return {
                 "beats": beats,
                 "bpm": bpm,
                 "confidence": confidence,
-                "bass_hits": bass_hits,
+                "bass_hits": [b for b in bass_hits if b <= duration],
                 "method": "librosa",
+                "lead_ms": -35.0,
+                "duration": round(duration, 3),
             }
-        except Exception as exc:
+        except Exception as exc:  # pragma: no cover - depends on optional lib
             print(f"Librosa analysis failed ({exc}), using numpy fallback")
 
-    # ---- Numpy fallback ----
     onset_times = _spectral_flux_onsets(samples, sr)
     bass_hit_times = _bass_energy_timestamps(samples, sr)
+    bpm = _tempo_from_beats(onset_times)
 
-    onset_intervals = []
-    for i in range(1, len(onset_times)):
-        d = onset_times[i] - onset_times[i - 1]
-        if 0.30 <= d <= 1.50:
-            onset_intervals.append(d)
-    bpm = None
-    if len(onset_intervals) >= 3:
-        interval_median = math.median(onset_intervals)
-        if interval_median > 0:
-            bpm = round(60.0 / interval_median)
-            while bpm < 60:
-                bpm *= 2
-            while bpm > 180:
-                bpm /= 2
-            bpm = int(round(bpm))
-    confidence = round(max(0.0, min(1.0, 1.0 - math.stdev(onset_intervals) / max(min(onset_intervals), 0.01))), 2) if onset_intervals else 0.0
+    intervals = [
+        onset_times[i] - onset_times[i - 1]
+        for i in range(1, len(onset_times))
+        if 0.30 <= onset_times[i] - onset_times[i - 1] <= 1.50
+    ]
+    if intervals and statistics.mean(intervals) > 0:
+        confidence = round(max(0.0, min(1.0, 1.0 - statistics.pstdev(intervals) / statistics.mean(intervals))), 2)
+    else:
+        confidence = 0.0
+
     lead_ms = -35.0
     lead_s = lead_ms / 1000.0
-    shifted_beats = [round(max(0.0, b + lead_s), 3) for b in onset_times]
-
+    shifted = [round(max(0.0, b + lead_s), 3) for b in onset_times]
     return {
-        "beats": shifted_beats,
+        "beats": shifted,
         "bpm": bpm,
         "confidence": confidence,
         "bass_hits": bass_hit_times,
         "method": "numpy-fallback",
+        "lead_ms": lead_ms,
+        "duration": round(duration, 3),
     }
 
+
+# ---------------------------------------------------------------------------
+# Sidechain ducking
+# ---------------------------------------------------------------------------
 
 def _duck_music_level(music_rms: float, speech_rms: float, floor: float = 0.1, ceiling: float = 0.5) -> float:
     """Compute a ducking reduction factor given RMS levels."""
@@ -184,136 +278,220 @@ def _duck_music_level(music_rms: float, speech_rms: float, floor: float = 0.1, c
     return floor + t * (ceiling - floor)
 
 
+def _probe_duration(path: Path) -> float:
+    try:
+        cmd = ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+               "-of", "default=noprint_wrappers=1:nokey=1", str(path)]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        return float(result.stdout.strip() or 0.0)
+    except Exception:
+        return 0.0
+
+
+def _has_audio_stream(path: Path) -> bool:
+    try:
+        cmd = ["ffprobe", "-v", "error", "-select_streams", "a",
+               "-show_entries", "stream=index", "-of", "csv=p=0", str(path)]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        return bool(result.stdout.strip())
+    except Exception:
+        return False
+
+
+def _track_rms(path: Path, duration: float) -> float:
+    if not HAS_NUMPY:
+        return 0.0
+    cmd = [
+        "ffmpeg", "-y", "-v", "error", "-i", str(path),
+        "-t", f"{max(duration, 0.1):.3f}",
+        "-vn", "-ac", "1", "-ar", "44100", "-f", "s16le", "-"
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        return 0.0
+    if proc.returncode != 0:
+        return 0.0
+    pcm = array("h", proc.stdout[: len(proc.stdout) - (len(proc.stdout) % 2)])
+    if not pcm:
+        return 0.0
+    samples = np.asarray(pcm, dtype=np.float32) / 32768.0
+    return float(np.sqrt(np.mean(samples ** 2)))
+
+
 def apply_sidechain_ducking(
     rendered_video: Path,
     source_video: Path,
     voiceover: Path | None,
     music: Path | None,
+    *,
+    duck_floor: float = 0.2,
+    duck_ceiling: float = 0.5,
 ) -> dict[str, Any]:
-    """Replace the render's audio with a safe voice/music mix; video stream-copied."""
+    """Replace the render's audio with a voice/music mix; video is stream-copied."""
     require_binary("ffmpeg")
-
-    def _track_rms(path: Path, duration: float) -> float:
-        cmd = [
-            "ffmpeg", "-y", "-i", str(path),
-            "-t", f"{duration:.3f}",
-            "-vn", "-ac", "1", "-ar", "44100",
-            "-f", "s16le", "-"
-        ]
-        proc = subprocess.run(cmd, capture_output=True, timeout=120)
-        if proc.returncode != 0:
-            return 0.0
-        pcm = array("h", proc.stdout[: len(proc.stdout) - (len(proc.stdout) % 2)])
-        if not pcm:
-            return 0.0
-        samples = np.array(pcm, dtype=np.float32) / 32768.0
-        return float(np.sqrt(np.mean(samples ** 2)))
-
-    infos = []
-    for p in [source_video] + ([voiceover] if voiceover else []) + ([music] if music else []):
-        try:
-            cmd = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1", str(p)]
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-            dur = float(r.stdout.strip()) if r.stdout.strip() else 0.0
-        except Exception:
-            dur = 0.0
-        infos.append(dur)
-
-    dur_render = max(infos[0], 0.1)
-    dur_music = max(infos[-1] if len(infos) > 2 else 0, 0.1)
-
-    music_rms = _track_rms(music, dur_music) if music else 0.0
-    voice_rms = _track_rms(voiceover, dur_render) if voiceover else 0.0
-
-    duck_factor = _duck_music_level(music_rms, voice_rms, floor=0.2, ceiling=0.5)
+    rendered_video = Path(rendered_video)
+    duration = max(_probe_duration(rendered_video), 0.1)
+    music_rms = _track_rms(music, duration) if music else 0.0
+    voice_rms = _track_rms(voiceover, duration) if voiceover else 0.0
+    duck_factor = _duck_music_level(music_rms, voice_rms, floor=duck_floor, ceiling=duck_ceiling)
 
     inputs = ["-i", str(rendered_video)]
-    track_labels: list[str] = []
-    next_idx = 1
-
+    filters: list[str] = []
+    next_index = 1
+    music_label = None
+    voice_label = None
     if music:
         inputs += ["-i", str(music)]
-        track_labels.append(f"{next_idx}:a")
-        next_idx += 1
+        music_label = f"{next_index}:a"
+        next_index += 1
     if voiceover:
         inputs += ["-i", str(voiceover)]
-        track_labels.append(f"{next_idx}:a")
-        next_idx += 1
+        voice_label = f"{next_index}:a"
 
-    music_label = track_labels[0] if len(track_labels) > 0 else None
-    voice_label = track_labels[1] if len(track_labels) > 1 else None
-
-    if music and voiceover:
-        music_gain_db = 20 * math.log10(duck_factor) if duck_factor > 0 else -float("inf")
-    elif music:
-        music_gain_db = 0.0
+    if music_label and voice_label:
+        gain = max(0.02, duck_factor)
+        filters.append(
+            f"[{music_label}]volume={gain:.4f}[musicbed];"
+            f"[musicbed][{voice_label}]sidechaincompress=threshold=0.03:ratio=6:attack=15:release=320[ducked];"
+            f"[ducked][{voice_label}]amix=inputs=2:duration=first:normalize=0,"
+            "loudnorm=I=-14:TP=-1.2:LRA=11,alimiter=limit=0.95[aout]"
+        )
+    elif music_label:
+        filters.append(
+            f"[{music_label}]loudnorm=I=-14:TP=-1.2:LRA=11,alimiter=limit=0.95[aout]"
+        )
+    elif voice_label:
+        filters.append(
+            f"[{voice_label}]loudnorm=I=-14:TP=-1.2:LRA=11,alimiter=limit=0.95[aout]"
+        )
     else:
-        music_gain_db = 0.0
+        filters.append(f"anullsrc=r=44100:cl=stereo:d={duration:.3f}[aout]")
 
-    voice_parts: list[str] = []
-    if voice_label:
-        voice_parts.append(f"[{voice_label}]")
-
-    if len(voice_parts) > 1:
-        voice_parts.append(f"amix=inputs={len(voice_parts)}:duration=longest:normalize=0[voiceout]")
-        voice_parts = voice_parts[:-1]
-    else:
-        voice_parts.append("[voiceout]")
-
-    music_ducked = None
-    if music_label:
-        if music_gain_db != 0:
-            filter_parts_duck: list[str] = [f"[{music_label}]volume={music_gain_db/20}[music_ducked]"]
-            music_ducked = "[music_ducked]"
-        else:
-            music_ducked = music_label
-    else:
-        filter_parts_duck: list[str] = []
-        music_ducked = None
-
-    fc_parts: list[str] = []
-    fc_parts.extend(filter_parts_duck)
-
-    if music and not voiceover:
-        fc_parts.append(f"[music]loudnorm=I=-14:TP=-1:LRA=11,alimiter=limit=0.95[aout]")
-    elif voiceover and music:
-        if music_ducked:
-            fc_parts.append(f"[{music_ducked}][voiceout]amix=inputs=2:duration=first:normalize=0[combined]")
-        fc_parts.append("[combined]loudnorm=I=-14:TP=-1.2:LRA=11,alimiter=limit=0.95[aout]")
-    elif voiceover:
-        fc_parts.append("[voiceout]loudnorm=I=-14:TP=-1.2:LRA=11,alimiter=limit=0.95[aout]")
-    else:
-        fc_parts.append(f"anullsrc=r=44100:cl=stereo:d={dur_render:.3f}[aout]")
-
-    cmd = ["ffmpeg", "-y", "-i", str(rendered_video)]
-
-    if music:
-        cmd += ["-i", str(music)]
-    if voiceover:
-        cmd += ["-i", str(voiceover)]
-
-    cmd += ["-filter_complex", ";".join(fc_parts)]
-    cmd += ["-map", "[aout]"]
-    cmd += ["-c:a", "aac", "-b:a", "192k", "-shortest"]
-    cmd += ["-movflags", "+faststart"]
-    cmd += [str(rendered_video).replace(".mp4", "_ducked.mp4")]
-
+    temp = rendered_video.with_name(rendered_video.stem + ".duck-tmp.mp4")
+    cmd = [
+        "ffmpeg", "-y", "-v", "error", *inputs,
+        "-filter_complex", ";".join(filters),
+        "-map", "0:v:0", "-map", "[aout]",
+        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+        "-shortest", "-movflags", "+faststart", str(temp),
+    ]
     try:
-        subprocess.run(cmd, capture_output=True, timeout=600)
-    except subprocess.TimeoutExpired:
-        pass
-
+        subprocess.run(cmd, capture_output=True, timeout=600, check=True)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        temp.unlink(missing_ok=True)
+        raise MediaError(f"Sidechain ducking failed: {exc}") from exc
+    if not temp.exists() or temp.stat().st_size == 0:
+        raise MediaError("Sidechain ducking did not produce an export.")
+    temp.replace(rendered_video)
     return {
-        "ducking_applied": bool(music and voiceover),
+        "ducking_applied": bool(music_label and voice_label),
         "duck_factor": round(duck_factor, 3),
         "music_rms": round(music_rms, 4) if music else 0.0,
         "voice_rms": round(voice_rms, 4) if voiceover else 0.0,
+        "output": str(rendered_video),
     }
 
 
-def _build_whoosh_filter(duration: float, t_onset: float) -> str:
-    """Build an FFmpeg filter marker for a whoosh sound starting at t_onset."""
-    return f"# whoosh onset at {t_onset:.2f}s, duration 0.5s"
+# ---------------------------------------------------------------------------
+# Micro-SFX synthesis + mix
+# ---------------------------------------------------------------------------
+
+def synthesize_micro_sfx(
+    duration: float,
+    beat_times: Sequence[float] | None = None,
+    bass_hit_times: Sequence[float] | None = None,
+    cut_times: Sequence[float] | None = None,
+    *,
+    sample_rate: int = 44100,
+    intensity: float = 1.0,
+    output_path: Path | None = None,
+) -> dict[str, Any]:
+    """Synthesize real micro-SFX (whoosh, impact, riser) into a WAV file.
+
+    Pure numpy synthesis means no external sample library is required.  The
+    result is a mono 16-bit WAV that can be mixed into the render.
+    """
+    if not HAS_NUMPY:
+        raise MediaError("Micro-SFX synthesis needs numpy.")
+    duration = max(0.1, float(duration))
+    total = int(duration * sample_rate)
+    track = np.zeros(total, dtype=np.float32)
+    rng = np.random.default_rng(1234)
+    events: list[dict[str, Any]] = []
+    intensity = max(0.0, min(2.0, float(intensity)))
+    if intensity <= 0:
+        track = np.zeros(total, dtype=np.float32)
+
+    def add_at(start: float, wave_data: Any) -> None:
+        start_i = max(0, int(start * sample_rate))
+        end_i = min(total, start_i + len(wave_data))
+        if end_i > start_i:
+            track[start_i:end_i] += wave_data[: end_i - start_i]
+
+    def envelope(length: int, decay: float) -> Any:
+        t = np.arange(length, dtype=np.float32) / sample_rate
+        return np.exp(-decay * t).astype(np.float32)
+
+    def whoosh(length_s: float = 0.26) -> Any:
+        length = max(16, int(length_s * sample_rate))
+        noise = rng.standard_normal(length).astype(np.float32)
+        # cheap one-pole band shaping
+        shaped = np.zeros_like(noise)
+        acc = 0.0
+        for i, value in enumerate(noise):
+            acc = 0.72 * acc + 0.28 * value
+            shaped[i] = value - acc
+        return shaped * envelope(length, 9.0) * 0.22
+
+    def impact(length_s: float = 0.32) -> Any:
+        length = max(32, int(length_s * sample_rate))
+        t = np.arange(length, dtype=np.float32) / sample_rate
+        body = np.sin(2 * np.pi * (58 + 42 * np.exp(-22 * t)) * t) * envelope(length, 7.0)
+        click = rng.standard_normal(length).astype(np.float32) * envelope(length, 55.0)
+        return (body * 0.55 + click * 0.16).astype(np.float32)
+
+    def riser(length_s: float = 0.45) -> Any:
+        length = max(32, int(length_s * sample_rate))
+        t = np.arange(length, dtype=np.float32) / sample_rate
+        freq = 220 + 900 * (t / max(length_s, 1e-6))
+        tone = np.sin(2 * np.pi * freq * t)
+        noise = rng.standard_normal(length).astype(np.float32) * 0.25
+        env = np.linspace(0.0, 1.0, length, dtype=np.float32)
+        return ((tone + noise) * env * 0.20).astype(np.float32)
+
+    for cut in (cut_times or []):
+        if 0.0 <= cut < duration:
+            add_at(cut, whoosh() * intensity)
+            events.append({"type": "whoosh", "time": round(float(cut), 3)})
+    for hit in (bass_hit_times or []):
+        if 0.0 <= hit < duration:
+            add_at(hit, impact() * intensity)
+            events.append({"type": "impact", "time": round(float(hit), 3)})
+    beats = [float(b) for b in (beat_times or []) if 0.0 <= float(b) < duration]
+    if beats:
+        drop = beats[0]
+        add_at(max(0.0, drop - 0.45), riser() * intensity)
+        events.append({"type": "riser", "time": round(max(0.0, drop - 0.45), 3)})
+
+    if np.max(np.abs(track)) > 0:
+        track = np.clip(track, -1.0, 1.0)
+    if output_path is None:
+        output_path = Path(f"micro_sfx_{int(duration * 1000)}.wav")
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    pcm = (track * 32767.0).astype(np.int16)
+    with wave.open(str(output_path), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(sample_rate)
+        handle.writeframes(pcm.tobytes())
+    return {
+        "path": str(output_path),
+        "events": events,
+        "duration": round(duration, 3),
+        "intensity": intensity,
+    }
 
 
 def add_micro_sfx(
@@ -321,34 +499,106 @@ def add_micro_sfx(
     beat_times: list[float],
     bass_hit_times: list[float],
     cut_times: list[float] | None = None,
+    *,
+    intensity: float = 1.0,
+    mix: bool = True,
 ) -> dict[str, Any]:
-    """Add micro-SFX markers to the rendered video.
-
-    SFX included:
-      - Whoosh on each cut
-      - Impact flash/exposure on each bass hit
-      - Riser/sub-drop marker at strongest beat
-    """
+    """Synthesize micro-SFX and mix them into the rendered video when possible."""
+    rendered_video = Path(rendered_video)
+    duration = max(_probe_duration(rendered_video), 0.1)
     sfx_descriptions: list[str] = []
-
     if cut_times:
-        for ct in cut_times:
-            whoosh = _build_whoosh_filter(duration=0.5, t_onset=ct)
-            sfx_descriptions.append(f"whoosh at {ct:.2f}s: {whoosh}")
-
+        sfx_descriptions += [f"whoosh at {ct:.2f}s" for ct in cut_times]
     if bass_hit_times:
-        for bt in bass_hit_times:
-            sfx_descriptions.append(f"impact at {bt:.2f}s (exposure flash, RGB split)")
-
+        sfx_descriptions += [f"impact at {bt:.2f}s (exposure flash, RGB split)" for bt in bass_hit_times]
     if beat_times:
-        strongest = beat_times[0] if beat_times else None
-        if strongest is not None:
-            sfx_descriptions.append(f"potential drop marker at {strongest:.2f}s (riser → sub-drop)")
+        sfx_descriptions.append(f"riser/sub-drop marker at {beat_times[0]:.2f}s")
+
+    sfx_path = rendered_video.with_name(rendered_video.stem + ".micro-sfx.wav")
+    try:
+        synthesis = synthesize_micro_sfx(
+            duration, beat_times, bass_hit_times, cut_times,
+            intensity=intensity, output_path=sfx_path,
+        )
+    except MediaError:
+        return {"sfx_descriptions": sfx_descriptions, "method": "markers-only", "mix_applied": False}
+
+    mix_applied = False
+    if mix:
+        require_binary("ffmpeg")
+        has_audio = _has_audio_stream(rendered_video)
+        temp = rendered_video.with_name(rendered_video.stem + ".sfx-tmp.mp4")
+        if has_audio:
+            filter_complex = (
+                f"[1:a]volume={min(1.0, 0.35 + 0.3 * intensity):.3f}[sfx];"
+                "[0:a][sfx]amix=inputs=2:duration=first:normalize=0[aout]"
+            )
+            maps = ["-map", "0:v:0", "-map", "[aout]"]
+        else:
+            filter_complex = "[1:a]volume=0.8[aout]"
+            maps = ["-map", "0:v:0", "-map", "[aout]"]
+        cmd = [
+            "ffmpeg", "-y", "-v", "error", "-i", str(rendered_video), "-i", str(sfx_path),
+            "-filter_complex", filter_complex, *maps,
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+            "-shortest", "-movflags", "+faststart", str(temp),
+        ]
+        try:
+            subprocess.run(cmd, capture_output=True, timeout=600, check=True)
+            if temp.exists() and temp.stat().st_size > 0:
+                temp.replace(rendered_video)
+                mix_applied = True
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            mix_applied = False
+        finally:
+            temp.unlink(missing_ok=True)
+            sfx_path.unlink(missing_ok=True)
 
     return {
         "sfx_descriptions": sfx_descriptions,
-        "method": "markers-only (audio synthesis external)",
+        "events": synthesis.get("events", []),
+        "method": "synthesized+ffmpeg-mix" if mix_applied else "synthesized",
+        "mix_applied": mix_applied,
     }
+
+
+# ---------------------------------------------------------------------------
+# Loudness
+# ---------------------------------------------------------------------------
+
+def measure_loudness(input_path: Path, target_lufs: float = -14.0,
+                     target_tp: float = -1.0, target_lra: float = 6.0) -> dict[str, float]:
+    """Measure integrated loudness, true peak and LRA with ffmpeg loudnorm."""
+    require_binary("ffmpeg")
+    cmd = [
+        "ffmpeg", "-hide_banner", "-nostats", "-i", str(input_path),
+        "-af", f"loudnorm=I={target_lufs}:TP={target_tp}:LRA={target_lra}:print_format=json",
+        "-f", "null", "-",
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        text = (proc.stderr or "") + (proc.stdout or "")
+        start = text.rfind("{")
+        end = text.rfind("}")
+        if start == -1 or end <= start:
+            raise ValueError("no loudnorm JSON")
+        import json
+        data = json.loads(text[start:end + 1])
+        return {
+            "measured_lufs": float(data.get("input_i", -23.0)),
+            "measured_tp": float(data.get("input_tp", -3.0)),
+            "measured_lra": float(data.get("input_lra", 6.0)),
+            "measured_thresh": float(data.get("input_thresh", -33.0)),
+            "target_offset": float(data.get("target_offset", 0.0)),
+        }
+    except Exception:
+        return {
+            "measured_lufs": -23.0,
+            "measured_tp": -3.0,
+            "measured_lra": 6.0,
+            "measured_thresh": -33.0,
+            "target_offset": 0.0,
+        }
 
 
 def normalize_loudness(
@@ -358,73 +608,58 @@ def normalize_loudness(
     target_tp: float = -1.0,
     target_lra: float = 6.0,
 ) -> dict[str, Any]:
-    """Normalise audio to target LUFS with true-peak and LRA limiting."""
+    """Two-pass loudness normalisation with peak limiting and a safe copy fallback."""
     require_binary("ffmpeg")
-
-    meas_cmd = [
-        "ffmpeg", "-y", "-v", "error",
-        "-i", str(input_path),
-        "-af", "loudness=measure",
-        "-f", "null", "-"
-    ]
+    input_path = Path(input_path)
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    if not input_path.exists():
+        raise MediaError(f"Loudness input does not exist: {input_path}")
+    measured = measure_loudness(input_path, target_lufs, target_tp, target_lra)
+    applied = False
     try:
-        proc = subprocess.run(meas_cmd, capture_output=True, text=True, timeout=120)
-        stderr_text = proc.stderr + proc.stdout
-        measured_lufs = -23.0
-        measured_tp = -3.0
-        measured_lra = 6.0
-        for line in stderr_text.splitlines():
-            if "integrated_loudness" in line.lower():
-                try:
-                    measured_lufs = float(line.split(":")[-1].strip().split()[0])
-                except Exception:
-                    pass
-            if "true_peak" in line.lower():
-                try:
-                    measured_tp = float(line.split(":")[-1].strip().split()[0])
-                except Exception:
-                    pass
-            if "loudness_range" in line.lower() or "lra" in line.lower():
-                try:
-                    measured_lra = float(line.split(":")[-1].strip().split()[0])
-                except Exception:
-                    pass
-    except Exception:
-        measured_lufs = -23.0
-        measured_tp = -3.0
-        measured_lra = 6.0
-
-    norm_cmd = [
-        "ffmpeg", "-y", "-v", "error",
-        "-i", str(input_path),
-        "-af", f"loudnorm=I={measured_lufs}:TP={measured_tp}:LRA={measured_lra}:measured_loudness={measured_lufs}:target_loudness={target_lufs}:target_true_peak={target_tp}:target_lra={target_lra}",
-        "-c:a", "aac",
-        "-b:a", "192k",
-        "-movflags", "+faststart",
-        str(output_path)
-    ]
-    try:
-        subprocess.run(norm_cmd, capture_output=True, timeout=600)
-        applied = True
+        af = (
+            f"loudnorm=I={target_lufs}:TP={target_tp}:LRA={target_lra}:"
+            f"measured_I={measured['measured_lufs']}:measured_TP={measured['measured_tp']}:"
+            f"measured_LRA={measured['measured_lra']}:measured_thresh={measured['measured_thresh']}:"
+            f"offset={measured['target_offset']}:linear=true,"
+            "alimiter=limit=0.891"
+        )
+        cmd = [
+            "ffmpeg", "-y", "-v", "error", "-i", str(input_path),
+            "-af", af, "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+            "-movflags", "+faststart", str(output_path),
+        ]
+        proc = subprocess.run(cmd, capture_output=True, timeout=600)
+        applied = proc.returncode == 0 and output_path.exists() and output_path.stat().st_size > 0
     except Exception:
         applied = False
+    if not applied:
         import shutil
         shutil.copy2(input_path, output_path)
-
     return {
         "applied": applied,
         "target_lufs": target_lufs,
         "target_tp": target_tp,
         "target_lra": target_lra,
-        "measured_lufs": measured_lufs,
-        "measured_tp": measured_tp,
-        "measured_lra": measured_lra,
+        "measured_lufs": measured["measured_lufs"],
+        "measured_tp": measured["measured_tp"],
+        "measured_lra": measured["measured_lra"],
+        "output": str(output_path),
     }
 
 
 __all__ = [
+    "HAS_LIBROSA",
+    "HAS_NUMPY",
     "analyze_beats",
     "apply_sidechain_ducking",
     "add_micro_sfx",
+    "synthesize_micro_sfx",
+    "measure_loudness",
     "normalize_loudness",
+    "_duck_music_level",
+    "_decode_pcm_mono",
+    "_spectral_flux_onsets",
+    "_bass_energy_timestamps",
 ]
