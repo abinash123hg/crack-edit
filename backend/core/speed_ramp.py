@@ -177,8 +177,8 @@ def apply_speed_ramp(
         "ffmpeg", "-y", "-v", "error", "-i", str(video_path),
         "-vf", filter_graph, "-map", "0:v:0", "-map", "0:a?",
         "-t", f"{duration:.3f}", "-c:v", "libx264",
-        "-preset", profile["preset"], "-crf", str(profile["crf"]),
-        "-threads", str(profile["threads"]), "-pix_fmt", "yuv420p",
+        "-preset", str(profile.get("preset", "veryfast")), "-crf", str(profile.get("crf", 23)),
+        "-threads", str(profile.get("threads", 0)), "-pix_fmt", "yuv420p",
         "-c:a", "copy", "-movflags", "+faststart", str(temp),
     ]
     try:

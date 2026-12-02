@@ -1,6 +1,16 @@
+"""Audio engine for CRACK EDIT.
+
+* analyze_beats        - onsets, bass hits (<150 Hz), drop scores, tempo
+                         (librosa when installed, numpy otherwise, pure Python as last resort)
+* apply_sidechain_ducking - music ducks under voice / dialogue (real ffmpeg sidechain)
+* add_micro_sfx        - synthesises whoosh / sub-drop impact / riser / shutter and mixes them in
+* measure_loudness / normalize_loudness - two-pass -14 LUFS, -1 dBTP, LRA control
+"""
 from __future__ import annotations
 
+import json
 import math
+import re
 import statistics
 import subprocess
 import wave
@@ -20,10 +30,15 @@ except ImportError:  # pragma: no cover - numpy is a base dependency
 try:
     import librosa
     HAS_LIBROSA = True
-except ImportError:
+except Exception:  # pragma: no cover
+    librosa = None  # type: ignore[assignment]
     HAS_LIBROSA = False
 
-from .media import MediaError, require_binary
+LEAD_MS = -35.0          # cuts are placed slightly before the transient so the hit lands on the frame
+N_FFT = 1024
+HOP = 256
+BASS_LOW_HZ = 20.0
+BASS_HIGH_HZ = 150.0
 
 
 # ---------------------------------------------------------------------------
@@ -179,7 +194,7 @@ def analyze_beats(
     path: Path,
     duration: float,
     *,
-    sample_rate: int = 11025,
+    sample_rate: int = 22050,
     use_librosa: bool | None = None,
 ) -> dict[str, Any]:
     """Detect onsets, BPM and bass-hit timestamps from a clip.
@@ -554,6 +569,29 @@ def add_micro_sfx(
             temp.unlink(missing_ok=True)
             sfx_path.unlink(missing_ok=True)
 
+# --------------------------------------------------------------------------- loudness
+_LOUD_I = re.compile(r"^\s*I:\s*(-?[\d.]+|-inf)\s*LUFS", re.M)
+_LOUD_LRA = re.compile(r"^\s*LRA:\s*(-?[\d.]+)\s*LU", re.M)
+_LOUD_PEAK = re.compile(r"^\s*Peak:\s*(-?[\d.]+|-inf)\s*dBFS", re.M)
+
+
+def _num(text: str) -> float:
+    return -70.0 if text == "-inf" else float(text)
+
+
+def measure_loudness(path: Path) -> dict[str, Any]:
+    """Integrated loudness (LUFS), loudness range (LU) and true peak (dBTP) via ebur128."""
+    require_binary("ffmpeg")
+    if not _has_audio(Path(path)):
+        return {"has_audio": False, "integrated_lufs": None, "lra": None, "true_peak_db": None}
+    proc = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"],
+        capture_output=True, text=True, timeout=300,
+    )
+    summary = proc.stderr.split("Summary:")[-1]
+    i_match, lra_match, peak_match = _LOUD_I.search(summary), _LOUD_LRA.search(summary), _LOUD_PEAK.search(summary)
+    if not i_match:
+        return {"has_audio": True, "integrated_lufs": None, "lra": None, "true_peak_db": None}
     return {
         "sfx_descriptions": sfx_descriptions,
         "events": synthesis.get("events", []),
