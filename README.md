@@ -120,12 +120,19 @@ reuses a sequence whose width, height, fps and frame count match the request.
 
 ### Render order
 
-`speed_ramp → camera_fx → time_ops/VFX/depth → grade → composite → text → particles/watermark`
+The whole export is **one ffmpeg command** (`_build_single_pass`):
 
-The finishing chain runs in **one ffmpeg command** (`_apply_master_finish`),
-so the look, composite, typography and watermark never go through three
-generations of compression. `performance.fx.visual`, `performance.fx.overlay`,
+`segments/transitions → speed_ramp → camera_fx → time_ops/VFX/depth → grade → composite → text → particles/watermark`
+
+Every filter reads the previous label in the same filtergraph, so the export is
+encoded exactly once. `performance.pipeline` is `"single"` when that graph ran;
+if a build rejects one of the filter combinations it falls back to the staged
+passes and reports `"staged"`. `performance.fx.visual`, `performance.fx.overlay`,
 `performance.fx.skipped` and `performance.fx.single_pass` report what ran.
+
+Transitions are per-clip joins, so they resolve before the global speed and
+camera passes; everything from VFX onwards is applied to the joined timeline,
+which is what keeps the music locked to the picture.
 
 ### Time-warp sync (music-led edits)
 

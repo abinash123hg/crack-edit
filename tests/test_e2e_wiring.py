@@ -310,6 +310,11 @@ class ApiRenderPathE2E(unittest.TestCase):
         self.assertTrue(body["beats"]["bass_hits"])
         self.assertTrue(performance["camera_fx"]["applied"])
         self.assertTrue(performance["camera_fx"]["validation"]["valid"])
+        # The whole export is one ffmpeg graph, not a staged re-encode chain.
+        self.assertEqual(performance.get("pipeline"), "single")
+        self.assertTrue(performance["camera_fx"].get("single_pass"))
+        self.assertTrue(performance["speed_ramp"].get("single_pass"))
+        self.assertTrue(performance["fx"]["single_pass"])
         # Item 1: audio mastering used the real engine, not the legacy fallback.
         self.assertTrue(
             body["audio_mix"]["method"].startswith("sidechain+micro-sfx"),

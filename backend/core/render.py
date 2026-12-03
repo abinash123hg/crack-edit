@@ -122,10 +122,21 @@ except ImportError:
     apply_speed_ramp = None  # type: ignore
 
 try:
-    from .camera_fx import apply_camera_fx, build_ae_camera_rig_filter
+    from .camera_fx import (
+        apply_camera_fx,
+        build_ae_camera_rig_filter,
+        build_bass_camera_fx_filter,
+        build_dolly_zoom_filter,
+        build_mirrored_whip_pan_filter,
+        validate_camera_filter,
+    )
 except ImportError:
     apply_camera_fx = None  # type: ignore
     build_ae_camera_rig_filter = None  # type: ignore
+    build_bass_camera_fx_filter = None  # type: ignore
+    build_dolly_zoom_filter = None  # type: ignore
+    build_mirrored_whip_pan_filter = None  # type: ignore
+    validate_camera_filter = None  # type: ignore
 
 try:
     from .grade import build_grade_filter
@@ -706,31 +717,39 @@ def _apply_fx_pass(
     return info
 
 
-def _build_audio_warp(plan: dict[str, Any], duration: float) -> tuple[str, str] | None:
+def _build_audio_warp(
+    plan: dict[str, Any],
+    duration: float,
+    *,
+    in_audio: str = "0:a",
+    loudnorm: bool = False,
+) -> tuple[str, str] | None:
     """Mirror time-warp edits in the audio so picture never fights the music."""
     fx = plan.get("fx") or {}
+    norm = ",loudnorm=I=-14:TP=-1.5:LRA=11" if loudnorm else ""
+    source = in_audio.strip("[]")
     reverse = fx.get("time_reverse")
     if reverse is not None and reverse is not False:
         params = reverse if isinstance(reverse, dict) else {}
         mode = str(params.get("audio_mode") or "reverse").lower()
         if mode == "reverse":
             return (
-                f"[0:a]atrim=start=0:end={duration:.3f},asetpts=PTS-STARTPTS,"
-                "areverse,asetpts=PTS-STARTPTS[aout]",
+                f"[{source}]atrim=start=0:end={duration:.3f},asetpts=PTS-STARTPTS,"
+                f"areverse,asetpts=PTS-STARTPTS{norm}[aout]",
                 "aout",
             )
         if mode == "mute":
             return (
                 "anullsrc=r=48000:cl=stereo,"
-                f"atrim=start=0:end={duration:.3f},asetpts=PTS-STARTPTS[aout]",
+                f"atrim=start=0:end={duration:.3f},asetpts=PTS-STARTPTS{norm}[aout]",
                 "aout",
             )
     ping_pong = fx.get("ping_pong")
     if ping_pong is not None and ping_pong is not False:
         return (
-            "[0:a]asplit=2[pp_af][pp_ar];"
+            f"[{source}]asplit=2[pp_af][pp_ar];"
             "[pp_ar]areverse,asetpts=PTS-STARTPTS[pp_aback];"
-            "[pp_af][pp_aback]concat=n=2:v=0:a=1[aout]",
+            f"[pp_af][pp_aback]concat=n=2:v=0:a=1{norm}[aout]",
             "aout",
         )
     return None
@@ -744,6 +763,9 @@ def _build_master_finish_graph(
     duration: float,
     fps: int,
     workdir: Path,
+    in_label: str = "0:v",
+    out_label: str = "vout",
+    input_offset: int = 0,
 ) -> tuple[str, list[list[str]], dict[str, Any]]:
     """VFX → depth → grade → composite → text → watermark in one graph."""
     parts: list[str] = []
@@ -751,12 +773,13 @@ def _build_master_finish_graph(
     visual_effects: list[str] = []
     overlay_effects: list[str] = []
     skipped: list[dict[str, str]] = []
-    current = "0:v"
+    current = in_label.strip("[]")
 
     graph, extra, applied, notes = _build_fx_graph(
         plan, _FX_VISUAL_GROUP,
         width=width, height=height, fps=fps, duration=duration, workdir=workdir,
-        in_label=current, out_label="stage_visual", input_offset=len(inputs),
+        in_label=current, out_label="stage_visual",
+        input_offset=input_offset + len(inputs),
     )
     skipped.extend(notes)
     if graph:
@@ -780,7 +803,8 @@ def _build_master_finish_graph(
     graph, extra, applied, notes = _build_fx_graph(
         plan, _FX_COMPOSITE_GROUP,
         width=width, height=height, fps=fps, duration=duration, workdir=workdir,
-        in_label=current, out_label="stage_composite", input_offset=len(inputs),
+        in_label=current, out_label="stage_composite",
+        input_offset=input_offset + len(inputs),
     )
     skipped.extend(notes)
     if graph:
@@ -797,7 +821,8 @@ def _build_master_finish_graph(
     graph, extra, applied, notes = _build_fx_graph(
         plan, _FX_WATERMARK_GROUP,
         width=width, height=height, fps=fps, duration=duration, workdir=workdir,
-        in_label=current, out_label="vout", input_offset=len(inputs),
+        in_label=current, out_label=out_label.strip("[]"),
+        input_offset=input_offset + len(inputs),
     )
     skipped.extend(notes)
     if graph:
@@ -822,8 +847,9 @@ def _build_master_finish_graph(
     }
     if not parts:
         return "", inputs, info
-    if current != "vout":
-        parts.append(f"[{current}]format=yuv420p[vout]")
+    final_label = out_label.strip("[]")
+    if current != final_label:
+        parts.append(f"[{current}]format=yuv420p[{final_label}]")
     info["finish"]["applied"] = bool(grade or text_filter)
     return ";".join(parts), inputs, info
 
@@ -876,6 +902,139 @@ def _apply_master_finish(
     finally:
         temp.unlink(missing_ok=True)
     return info
+
+
+def _build_single_pass(
+    plan: dict[str, Any],
+    filter_complex: str,
+    per_segment_ramps: list[tuple[float, float, list[dict[str, float]]]],
+    *,
+    width: int,
+    height: int,
+    duration: float,
+    fps: int,
+    bass_hits: Sequence[float],
+    punch_scale: float,
+    enable_whip: bool,
+    enable_dolly: bool,
+    audio_present: bool,
+    workdir: Path,
+) -> dict[str, Any] | None:
+    """Fold speed → camera → vfx → depth → grade → comp → text → wm into the
+    same filtergraph as the timeline, so the whole export is one ffmpeg run."""
+    parts: list[str] = [filter_complex]
+    current = "vout"
+    added = False
+
+    speed_info: dict[str, Any] = {"enabled": False}
+    ramp = _build_speed_ramp(plan, per_segment_ramps, duration)
+    if ramp:
+        try:
+            from .speed_ramp import _speed_time_expression
+
+            easing = str(plan.get("speed_ramp_easing") or "smoothstep").lower()
+            if easing not in ("smoothstep", "bezier", "damped"):
+                easing = "smoothstep"
+            expression, warped = _speed_time_expression(
+                ramp["keyframes"], duration, style=easing
+            )
+            scale = duration / warped if warped > 0 else 1.0
+            chain = (
+                f"setpts='{expression}*{scale:.12f}/TB',"
+                "minterpolate=fps=30:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1,"
+                "tmix=frames=2:weights='1 0.35',"
+                f"fps={fps}"
+            )
+            parts.append(f"[{current}]{chain}[vspeed]")
+            current = "vspeed"
+            added = True
+            speed_info = {
+                "enabled": True,
+                "keyframes": ramp["keyframes"],
+                "easing": easing,
+                "duration_preserved": True,
+                "optical_flow": True,
+                "motion_blur": True,
+                "single_pass": True,
+            }
+        except Exception as exc:
+            speed_info = {"enabled": False, "error": str(exc)[:200]}
+
+    camera_info: dict[str, Any] = {"applied": False}
+    if bass_hits and build_bass_camera_fx_filter is not None:
+        try:
+            chain = build_bass_camera_fx_filter(
+                bass_hits,
+                fps=fps,
+                width=width,
+                height=height,
+                punch_scale=punch_scale,
+                duration=duration,
+            )
+            if enable_whip and build_mirrored_whip_pan_filter is not None:
+                chain += "," + build_mirrored_whip_pan_filter(
+                    fps=fps, width=width, height=height
+                )
+            if enable_dolly and build_dolly_zoom_filter is not None:
+                chain += "," + build_dolly_zoom_filter(
+                    fps=fps, width=width, height=height
+                )
+            parts.append(f"[{current}]{chain}[vcam]")
+            current = "vcam"
+            added = True
+            camera_info = {
+                "applied": True,
+                "bass_hits": len(bass_hits),
+                "mirror_whip": enable_whip,
+                "dolly_zoom": enable_dolly,
+                "punch_scale": punch_scale,
+                "single_pass": True,
+                "filter": chain,
+                "validation": (
+                    validate_camera_filter(chain, fps)
+                    if validate_camera_filter is not None
+                    else {}
+                ),
+            }
+        except Exception as exc:
+            camera_info = {"applied": False, "error": str(exc)[:200]}
+
+    finish_graph, finish_inputs, finish_info = _build_master_finish_graph(
+        plan,
+        width=width,
+        height=height,
+        duration=duration,
+        fps=fps,
+        workdir=workdir,
+        in_label=current,
+        out_label="vfinal",
+        input_offset=1 if audio_present else 0,
+    )
+    if finish_graph:
+        parts.append(finish_graph)
+        current = "vfinal"
+        added = True
+
+    if not added:
+        return None
+
+    audio_warp = (
+        _build_audio_warp(plan, duration, in_audio="1:a", loudnorm=True)
+        if audio_present
+        else None
+    )
+    if audio_warp is not None:
+        parts.append(audio_warp[0])
+
+    return {
+        "graph": ";".join(parts),
+        "label": current,
+        "inputs": finish_inputs,
+        "speed": speed_info,
+        "camera": camera_info,
+        "finish": finish_info,
+        "audio": audio_warp,
+    }
 
 
 def render_video(
@@ -1134,38 +1293,40 @@ def render_video(
                 cursor = offset + _seg_duration(segments[i])
             filter_complex = ";".join(filter_parts + xfades)
 
-    audio_input_args: list[str] = []
-    audio_output_args: list[str] = []
-    if audio and Path(audio).exists():
-        audio_input_args = ["-i", str(audio)]
-        audio_output_args = [
+    audio_present = bool(audio and Path(audio).exists())
+    audio_input_args: list[str] = ["-i", str(audio)] if audio_present else []
+    audio_output_args: list[str] = (
+        [
             "-map", "1:a:0",
             "-filter:a", "loudnorm=I=-14:TP=-1.5:LRA=11",
             "-c:a", "aac",
             "-b:a", "192k",
             "-shortest",
         ]
-    else:
-        audio_output_args = ["-an"]
+        if audio_present
+        else ["-an"]
+    )
 
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
 
-    base_cmd = [
-        "ffmpeg",
-        "-y",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-i",
-        str(video),
-        *audio_input_args,
-        "-filter_complex",
+    # One command for the whole export: timeline + transitions + speed ramp +
+    # camera + vfx + depth + grade + composite + text + watermark.
+    single = _build_single_pass(
+        plan,
         filter_complex,
-        "-map",
-        "[vout]",
-        *audio_output_args,
-    ]
+        per_segment_ramps,
+        width=width,
+        height=height,
+        duration=duration,
+        fps=fps,
+        bass_hits=bass_hits,
+        punch_scale=punch_scale,
+        enable_whip=enable_whip,
+        enable_dolly=enable_dolly,
+        audio_present=audio_present,
+        workdir=output.parent,
+    )
 
     # Try a hardware encoder first (when enabled), then always fall back to
     # libx264 so a render never fails because of a missing GPU.
@@ -1181,34 +1342,77 @@ def render_video(
         "hardware": False,
     })
 
+    def _encode(
+        graph_text: str,
+        map_label: str,
+        extra_inputs: Sequence[Sequence[str]],
+        audio_args: Sequence[str],
+        trim: bool,
+    ) -> tuple[dict[str, Any] | None, list[str]]:
+        cmd_base = [
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-i", str(video),
+            *audio_input_args,
+        ]
+        for extra in extra_inputs:
+            cmd_base.extend(extra)
+        cmd_base.extend([
+            "-filter_complex", graph_text,
+            "-map", f"[{map_label}]",
+            *audio_args,
+        ])
+        if trim:
+            cmd_base.extend(["-t", f"{max(0.1, float(duration)):.3f}"])
+        local_failures: list[str] = []
+        for attempt in attempts:
+            encode_args = list(attempt.get("args") or [])
+            if attempt["encoder"] == "libx264" and not encode_args:
+                encode_args = ["-preset", preset, "-crf", str(crf)]
+            cmd = cmd_base + [
+                "-c:v", attempt["encoder"], *encode_args,
+                "-pix_fmt", "yuv420p",
+                "-movflags", "+faststart",
+                str(output),
+            ]
+            try:
+                run(cmd, timeout=1800)
+                if output.exists() and output.stat().st_size > 0:
+                    return attempt, local_failures
+            except MediaError as exc:
+                local_failures.append(f"{attempt['encoder']}: {str(exc)[:300]}")
+            output.unlink(missing_ok=True)
+        return None, local_failures
+
     failures: list[str] = []
     used: dict[str, Any] | None = None
-    for attempt in attempts:
-        encode_args = list(attempt.get("args") or [])
-        if attempt["encoder"] == "libx264" and not encode_args:
-            encode_args = ["-preset", preset, "-crf", str(crf)]
-        cmd = base_cmd + [
-            "-c:v", attempt["encoder"], *encode_args,
-            "-pix_fmt", "yuv420p",
-            "-movflags", "+faststart",
-            str(output),
-        ]
-        try:
-            run(cmd, timeout=1800)
-            if output.exists() and output.stat().st_size > 0:
-                used = attempt
-                break
-        except MediaError as exc:
-            failures.append(f"{attempt['encoder']}: {str(exc)[:300]}")
-            output.unlink(missing_ok=True)
+    single_applied = False
+    if single is not None:
+        single_audio = (
+            ["-map", "[aout]", "-c:a", "aac", "-b:a", "192k"]
+            if single.get("audio")
+            else audio_output_args
+        )
+        used, failures = _encode(
+            single["graph"], single["label"], single["inputs"], single_audio, True
+        )
+        single_applied = used is not None
+
+    if used is None:
+        # Fall back to the staged pipeline if a user filter combination is
+        # rejected by this FFmpeg build.
+        used, more = _encode(filter_complex, "vout", [], audio_output_args, False)
+        failures += more
+        single_applied = False
     if used is None:
         raise MediaError("Render failed for every encoder: " + " | ".join(failures))
 
     # Full bass-reactive camera suite applied to the finished timeline so every
     # bass hit drives punch / shake / flash / rgbashift / bulge / Dutch / drift
     # (plus whip and dolly). It preserves duration and audio.
-    camera_info: dict[str, Any] = {"applied": False}
-    if bass_hits and apply_camera_fx:
+    camera_info: dict[str, Any] = (
+        single["camera"] if single_applied and single is not None else {"applied": False}
+    )
+    if not single_applied and bass_hits and apply_camera_fx:
         camera_out = output.with_name(output.stem + ".camera.mp4")
         try:
             camera_info = apply_camera_fx(
@@ -1235,8 +1439,10 @@ def render_video(
     # normalises the warped timeline back to the original duration, so the
     # encoded audio stays in sync (its length is preserved).
     speed_ramp = _build_speed_ramp(plan, per_segment_ramps, duration)
-    speed_info: dict[str, Any] = {"enabled": False}
-    if speed_ramp and apply_speed_ramp:
+    speed_info: dict[str, Any] = (
+        single["speed"] if single_applied and single is not None else {"enabled": False}
+    )
+    if not single_applied and speed_ramp and apply_speed_ramp:
         easing = str(plan.get("speed_ramp_easing") or "smoothstep").lower()
         if easing not in ("smoothstep", "bezier", "damped"):
             easing = "smoothstep"
@@ -1260,16 +1466,22 @@ def render_video(
     # One finishing command: time ops + VFX + depth → grade → composite →
     # text → particles/watermark.  Every stage shares a single encode so the
     # look never goes through three generations of compression.
-    master = _apply_master_finish(
-        output, plan,
-        width=width, height=height, duration=float(duration), fps=fps,
-        preset=preset, crf=crf,
-    )
-    finish_info = master["finish"]
-    fx_visual = master["visual"]
-    fx_overlay = master["overlay"]
-    if master.get("applied"):
-        used = {"encoder": "libx264", "args": [], "hardware": False}
+    if single_applied and single is not None:
+        finish_info = single["finish"]["finish"]
+        fx_visual = single["finish"]["visual"]
+        fx_overlay = single["finish"]["overlay"]
+        master = {"applied": True, "skipped": single["finish"].get("skipped", [])}
+    else:
+        master = _apply_master_finish(
+            output, plan,
+            width=width, height=height, duration=float(duration), fps=fps,
+            preset=preset, crf=crf,
+        )
+        finish_info = master["finish"]
+        fx_visual = master["visual"]
+        fx_overlay = master["overlay"]
+        if master.get("applied"):
+            used = {"encoder": "libx264", "args": [], "hardware": False}
 
     info = probe(output)
     return {
@@ -1296,6 +1508,7 @@ def render_video(
             "single_pass": bool(master.get("applied")),
             "error": master.get("error"),
         },
+        "pipeline": "single" if single_applied else "staged",
     }
 
 
