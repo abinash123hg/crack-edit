@@ -290,6 +290,21 @@ def _apply_speed_options(plan: dict, enable_bezier_ramp: bool) -> dict:
     return plan
 
 
+def _apply_fx_options(plan: dict, fx_json: str) -> dict:
+    """Consume the frontend's effect-module JSON into the render plan."""
+    raw = (fx_json or "").strip()
+    if not raw or raw in ("{}", "null"):
+        return plan
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise MediaError("fx_json is not valid JSON.") from exc
+    if not isinstance(data, dict):
+        raise MediaError("fx_json must be a JSON object.")
+    plan["fx"] = data
+    return plan
+
+
 def _build_analysis_response(
     job_id: str,
     folder: Path,
@@ -415,6 +430,7 @@ async def analyze(
     text_placement: str = Form(""),
     sync_text_to_beats: bool | None = Form(None),
     enable_bezier_ramp: bool = Form(False),
+    fx_json: str = Form("{}"),
 ):
     _cleanup_old_jobs()
     job_id = str(uuid.uuid4())[:12]
@@ -432,6 +448,7 @@ async def analyze(
             sync_text_to_beats, beats_info.get("beats") or [],
         )
         plan = _apply_speed_options(plan, enable_bezier_ramp)
+        plan = _apply_fx_options(plan, fx_json)
         return _build_analysis_response(
             job_id, folder, source, duration, clip_count, audio_path,
             beats_info, plan, studio,
@@ -476,6 +493,7 @@ async def render(
     text_placement: str = Form(""),
     sync_text_to_beats: bool | None = Form(None),
     enable_bezier_ramp: bool = Form(False),
+    fx_json: str = Form("{}"),
 ):
     _cleanup_old_jobs()
     folder = WORK / job_id if job_id else WORK / str(uuid.uuid4())[:12]
@@ -518,6 +536,7 @@ async def render(
             sync_text_to_beats, beats_info.get("beats") or [],
         )
         edit_plan = _apply_speed_options(edit_plan, enable_bezier_ramp)
+        edit_plan = _apply_fx_options(edit_plan, fx_json)
         edit_plan = validate_edit_plan(edit_plan, duration)
 
         render_source = source
@@ -678,6 +697,7 @@ async def edit(
     text_placement: str = Form(""),
     sync_text_to_beats: bool | None = Form(None),
     enable_bezier_ramp: bool = Form(False),
+    fx_json: str = Form("{}"),
 ):
     _cleanup_old_jobs()
     job_id = str(uuid.uuid4())[:12]
@@ -711,6 +731,7 @@ async def edit(
             sync_text_to_beats, beats_info.get("beats") or [],
         )
         edit_plan = _apply_speed_options(edit_plan, enable_bezier_ramp)
+        edit_plan = _apply_fx_options(edit_plan, fx_json)
         edit_plan = validate_edit_plan(edit_plan, duration)
         studio = _studio_payload(
             watermark_brand, watermark_style, camera_mode, cutout_mode,

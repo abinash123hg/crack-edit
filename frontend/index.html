@@ -162,6 +162,78 @@
         <label><input id="syncTextToBeats" type="checkbox" checked> Sync Text Reveals to Audio Beats</label>
       </div>
 
+      <div class="section-head" style="margin-top:26px"><div><span class="num">FX</span><h2>VFX, Depth & Particles</h2></div><span class="hint">CPU FILTER GRAPHS</span></div>
+
+      <div class="studio-grid">
+        <label class="studio-field">
+          <span>Particle Layer</span>
+          <select id="fxParticle">
+            <option value="">None</option>
+            <option value="rain">Rain</option>
+            <option value="snow">Snow</option>
+            <option value="sparks">Sparks</option>
+            <option value="dust_motes">Dust motes</option>
+            <option value="confetti">Confetti</option>
+          </select>
+        </label>
+        <label class="studio-field">
+          <span>Cut Transition</span>
+          <select id="fxTransition">
+            <option value="">Hard cut (default)</option>
+            <option value="jump_cut">Jump cut</option>
+            <option value="flash_frame">Flash frame</option>
+            <option value="zoom_punch">Zoom punch</option>
+            <option value="shake">Impact shake</option>
+            <option value="freeze_frame">Freeze frame</option>
+          </select>
+        </label>
+        <label class="studio-field">
+          <span>Watermark Corner</span>
+          <select id="fxCorner">
+            <option value="">Off</option>
+            <option value="br">Bottom right</option>
+            <option value="bl">Bottom left</option>
+            <option value="tr">Top right</option>
+            <option value="tl">Top left</option>
+          </select>
+        </label>
+        <label class="studio-field">
+          <span>Text Animator</span>
+          <select id="fxTextStyle">
+            <option value="">Template only (default)</option>
+            <option value="kinetic_text">Kinetic words on beats</option>
+            <option value="text_on_circle">Text on a circle</option>
+            <option value="per_char_reveal">Per-character reveal</option>
+            <option value="lower_third">Lower third</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="studio-toggles">
+        <label><input id="fxReverse" type="checkbox"> Time reverse</label>
+        <label><input id="fxPingPong" type="checkbox"> Ping-pong loop</label>
+        <label><input id="fxTrap" type="checkbox"> Trap edit on beat</label>
+        <label><input id="fxGlow" type="checkbox"> Glow</label>
+        <label><input id="fxMotionBlur" type="checkbox"> Motion blur</label>
+        <label><input id="fxEcho" type="checkbox"> Echo trail</label>
+        <label><input id="fxScanlines" type="checkbox"> Scanlines</label>
+        <label><input id="fxBlinds" type="checkbox"> Venetian blinds</label>
+        <label><input id="fxEdges" type="checkbox"> Find edges</label>
+        <label><input id="fxDolly" type="checkbox"> Dolly zoom</label>
+        <label><input id="fxDof" type="checkbox"> Shallow depth of field</label>
+        <label><input id="fxRack" type="checkbox"> Rack focus</label>
+        <label><input id="fxDelogo" type="checkbox"> Content-aware fill patch</label>
+      </div>
+
+      <div class="studio-grid" style="margin-top:10px">
+        <label class="studio-field"><span>Glow Strength: <output id="fxGlowValue">0.5</output></span><input id="fxGlowAmount" type="range" min="0" max="1" step="0.05" value="0.5"></label>
+        <label class="studio-field"><span>Grain: <output id="fxGrainValue">10</output></span><input id="fxGrainAmount" type="range" min="0" max="40" step="1" value="10"></label>
+        <label class="studio-field"><span>Chromatic Aberration: <output id="fxCaValue">3</output>px</span><input id="fxCaAmount" type="range" min="0" max="16" step="1" value="3"></label>
+        <label class="studio-field"><span>Shake Amplitude: <output id="fxShakeValue">10</output>px</span><input id="fxShakeAmount" type="range" min="0" max="40" step="1" value="10"></label>
+        <label class="studio-field"><span>Vignette: <output id="fxVignetteValue">0.5</output></span><input id="fxVignetteAmount" type="range" min="0" max="1" step="0.05" value="0.5"></label>
+        <label class="studio-field"><span>Trap Slow Speed: <output id="fxTrapValue">0.1</output>×</span><input id="fxTrapSpeed" type="range" min="0.05" max="1" step="0.05" value="0.1"></label>
+      </div>
+
       <div class="section-head" style="margin-top:18px"><div><span class="num">CPU</span><h2>Performance</h2></div><span class="hint">3 GB RAM SAFE MODE</span></div>
       <select id="perfMode" class="perf-select">
         <option value="auto">Auto Detect (recommended)</option>

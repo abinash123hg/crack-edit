@@ -31,10 +31,58 @@ $("punchIntensity").addEventListener("input", () => {
   $("punchValue").textContent = Number($("punchIntensity").value).toFixed(1);
   latestPlan = null; latestJobId = null;
 });
+[["fxGlowAmount", "fxGlowValue"], ["fxGrainAmount", "fxGrainValue"],
+ ["fxCaAmount", "fxCaValue"], ["fxShakeAmount", "fxShakeValue"],
+ ["fxVignetteAmount", "fxVignetteValue"], ["fxTrapSpeed", "fxTrapValue"]].forEach(([input, output]) => {
+  const el = $(input);
+  if (el) el.addEventListener("input", () => {
+    $(output).textContent = Number(el.value).toFixed(2);
+    latestPlan = null; latestJobId = null;
+  });
+});
+document.querySelectorAll("#fxParticle, #fxTransition, #fxCorner, #fxTextStyle").forEach((el) =>
+  el.addEventListener("change", () => { latestPlan = null; latestJobId = null; })
+);
 ["nichePreset", "cutoutMode", "safeZone", "quality", "hardwareAccel", "reframe", "proxyPreview"].forEach((id) => {
   const el = $(id);
   if (el) el.addEventListener("change", () => { latestPlan = null; latestJobId = null; });
 });
+
+function fxPayload() {
+  const fx = {};
+  if ($("fxReverse").checked) fx.time_reverse = {};
+  if ($("fxPingPong").checked) fx.ping_pong = {};
+  if ($("fxTrap").checked) fx.trap_edit = { slow_speed: Number($("fxTrapSpeed").value), ramp: 0.15 };
+  if ($("fxGlow").checked) fx.glow = { intensity: Number($("fxGlowAmount").value) };
+  if ($("fxMotionBlur").checked) fx.motion_blur = { shutter_angle: 180 };
+  if ($("fxEcho").checked) fx.echo_trail = { fade: 0.7 };
+  if ($("fxScanlines").checked) fx.scanlines = { spacing: 4, opacity: 0.12 };
+  if ($("fxBlinds").checked) fx.venetian_blinds = { slats: 10, opacity: 0.3 };
+  if ($("fxEdges").checked) fx.find_edges = {};
+  if ($("fxDolly").checked) fx.dolly_zoom = { zoom_in: true };
+  if ($("fxDof").checked) fx.depth_of_field = { aperture: 8 };
+  if ($("fxRack").checked) fx.rack_focus = { focus_b: 8, transition_at: 2 };
+  if ($("fxDelogo").checked) fx.content_aware_fill = { x: 40, y: 40, width: 180, height: 110 };
+  const grain = Number($("fxGrainAmount").value);
+  if (grain > 0) fx.grain = { amount: grain };
+  const ca = Number($("fxCaAmount").value);
+  const transition = $("fxTransition").value;
+  if (transition) fx[transition] = transition === "shake"
+    ? { amplitude: Number($("fxShakeAmount").value) }
+    : {};
+  if (ca > 0) fx.chromatic_aberration = { offset: ca };
+  if (Number($("fxVignetteAmount").value) > 0) {
+    fx.vignette = { intensity: Number($("fxVignetteAmount").value) };
+  }
+  const textStyle = $("fxTextStyle").value;
+  if (textStyle === "lower_third") fx.lower_third = { name: $("videoText").value || "NAME", title: "" };
+  else if (textStyle) fx[textStyle] = {};
+  const particle = $("fxParticle").value;
+  if (particle) fx[particle] = { count: 60 };
+  const corner = $("fxCorner").value;
+  if (corner) fx.corner_lock = { corner, brand_text: $("wmBrand").value || "EMERALD PULSE" };
+  return fx;
+}
 
 function setStatus(message, type = "") {
   $("status").textContent = message;
@@ -62,6 +110,7 @@ function editKey() {
     hardwareAccel: $("hardwareAccel").value,
     proxyPreview: $("proxyPreview").checked,
     textBehind: $("enableTextBehind").checked,
+    fx: fxPayload(),
   });
 }
 function formData(reuseAnalysis = false) {
@@ -93,6 +142,7 @@ function formData(reuseAnalysis = false) {
   data.append("text_template", $("textTemplate").value || "royal_gold");
   data.append("text_placement", $("textPlacement").value || "center_3d");
   data.append("sync_text_to_beats", $("syncTextToBeats").checked ? "true" : "false");
+  data.append("fx_json", JSON.stringify(fxPayload()));
 
   data.append("style", $("nichePreset").value || "");
   data.append("niche", $("nichePreset").value || "");
