@@ -2,8 +2,14 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 from typing import Iterable, Sequence
+
+# ``python tests/test_x.py`` puts only tests/ on sys.path; make ``backend`` importable.
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
 
 WIDTH, HEIGHT, FPS = 256, 456, 15
 CLIP_SECONDS = 0.6
