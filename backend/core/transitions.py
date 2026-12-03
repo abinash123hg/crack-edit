@@ -1,0 +1,239 @@
+"""Cut transitions: whip pan, jump cut, flash frame, J/L cut, zoom punch, shake.
+
+Single-input helpers read ``[0:v]``; two-input helpers read ``[0:v]`` and
+``[1:v]``.  All write ``[vout]`` unless ``out_label`` is given.
+"""
+from __future__ import annotations
+
+from typing import Any, Mapping
+
+from .filter_utils import FilterError, clamp, coerce_params, graph, segment
+
+__all__ = [
+    "flash_frame",
+    "j_cut",
+    "jump_cut",
+    "l_cut",
+    "shake",
+    "whip_pan",
+    "zoom_punch",
+]
+
+_WHIP_DIRECTIONS = {
+    "left": "slideleft",
+    "right": "slideright",
+    "up": "slideup",
+    "down": "slidedown",
+}
+
+
+def _labels(params: Mapping[str, Any]) -> tuple[str, str]:
+    return (
+        str(params.get("in_label") or "0:v").strip("[]"),
+        str(params.get("out_label") or "vout").strip("[]"),
+    )
+
+
+def whip_pan(params: Mapping[str, Any] | None = None) -> str:
+    """Fast horizontal wipe between two clips with a motion smear.
+
+    Params: ``direction`` (left/right/up/down), ``duration`` (0.05–1.0),
+    ``offset`` (seconds where clip A ends, required), ``a_label``/``b_label``.
+    """
+    p = coerce_params(params)
+    out_label = str(p.get("out_label") or "vout").strip("[]")
+    a_label = str(p.get("a_label") or "0:v").strip("[]")
+    b_label = str(p.get("b_label") or "1:v").strip("[]")
+    direction = str(p.get("direction") or "left").lower()
+    if direction not in _WHIP_DIRECTIONS:
+        raise FilterError("whip_pan direction must be left, right, up or down.")
+    duration = clamp(p.get("duration", 0.22), 0.05, 1.0, "duration")
+    offset = clamp(p.get("offset"), 0.0, 600.0, "offset")
+    if offset <= duration:
+        raise FilterError("whip_pan offset must be greater than its duration.")
+    return graph(
+        segment(a_label, ["format=yuv420p", "setsar=1"], "wp_a"),
+        segment(
+            b_label,
+            ["format=yuv420p", "setsar=1", "tblend=all_mode=average"],
+            "wp_b",
+        ),
+        f"[wp_a][wp_b]xfade=transition={_WHIP_DIRECTIONS[direction]}:"
+        f"duration={duration:.3f}:offset={offset:.3f},setsar=1[{out_label}]",
+    )
+
+
+def jump_cut(params: Mapping[str, Any] | None = None) -> str:
+    """Remove a span of frames from one clip (Jump Cut).
+
+    Params: ``at_time`` (s), ``gap_frames`` (1–90, default 2), ``fps``.
+    """
+    p = coerce_params(params)
+    in_label, out_label = _labels(p)
+    at_time = clamp(p.get("at_time", 2.0), 0.0, 600.0, "at_time")
+    fps = clamp(p.get("fps", 30), 12, 120, "fps")
+    gap = int(clamp(p.get("gap_frames", 2), 1, 90, "gap_frames"))
+    first = int(round(at_time * fps))
+    last = first + gap - 1
+    selector = f"not(between(n,{first},{last}))"
+    return segment(
+        in_label,
+        [f"select='{selector}'", f"setpts=N/{fps:.3f}/TB", f"fps={int(fps)}"],
+        out_label,
+    )
+
+
+def flash_frame(params: Mapping[str, Any] | None = None) -> str:
+    """Insert a white flash at ``at_time`` (AE: Flash Frame).
+
+    Params: ``at_time``, ``frames`` (1–6), ``fps``, ``width``, ``height``,
+    ``color`` (default white).
+    """
+    p = coerce_params(params)
+    in_label, out_label = _labels(p)
+    at_time = clamp(p.get("at_time", 2.0), 0.05, 600.0, "at_time")
+    fps = int(clamp(p.get("fps", 30), 12, 120, "fps"))
+    frames = int(clamp(p.get("frames", 2), 1, 6, "frames"))
+    width = int(clamp(p.get("width", 1080), 16, 4320, "width"))
+    height = int(clamp(p.get("height", 1920), 16, 7680, "height"))
+    color = str(p.get("color") or "white")
+    flash_duration = frames / float(fps)
+    return graph(
+        f"[{in_label}]split=2[fl_a][fl_b]",
+        segment(
+            "fl_a",
+            [f"trim=start=0:end={at_time:.3f}", "setpts=PTS-STARTPTS", "format=yuv420p"],
+            "fl_head",
+        ),
+        segment(
+            "fl_b",
+            [f"trim=start={at_time:.3f}", "setpts=PTS-STARTPTS", "format=yuv420p"],
+            "fl_tail",
+        ),
+        f"color=c={color}:s={width}x{height}:r={fps}:d={flash_duration:.4f},"
+        f"format=yuv420p,setsar=1[fl_flash]",
+        "[fl_head][fl_flash][fl_tail]concat=n=3:v=1:a=0,setsar=1["
+        f"{out_label}]",
+    )
+
+
+def j_cut(params: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """J-cut: the next clip's audio starts before its video.
+
+    Returns ``{"video": graph, "audio": graph, "overlap": seconds}``.  Params:
+    ``duration_a`` (required), ``overlap_ms`` (0–1500), ``a_label``/``b_label``.
+    """
+    p = coerce_params(params)
+    duration_a = clamp(p.get("duration_a"), 0.1, 600.0, "duration_a")
+    overlap = clamp(p.get("overlap_ms", 300), 0.0, 1500.0, "overlap_ms") / 1000.0
+    if overlap >= duration_a:
+        raise FilterError("j_cut overlap must be shorter than clip A.")
+    a_label = str(p.get("a_label") or "0:v").strip("[]")
+    b_label = str(p.get("b_label") or "1:v").strip("[]")
+    delay_ms = int(round((duration_a - overlap) * 1000))
+    video = graph(
+        f"[{a_label}][{b_label}]concat=n=2:v=1:a=0,setsar=1[vout]"
+    )
+    audio = graph(
+        "[0:a]asetpts=PTS-STARTPTS[ja]",
+        f"[1:a]asetpts=PTS-STARTPTS,adelay={delay_ms}|{delay_ms}[jb]",
+        "[ja][jb]amix=inputs=2:duration=longest:dropout_transition=0[aout]",
+    )
+    return {"video": video, "audio": audio, "overlap": overlap}
+
+
+def l_cut(params: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """L-cut: the previous clip's audio continues past its video.
+
+    Returns ``{"video": graph, "audio": graph, "overlap": seconds}``.  Params:
+    ``duration_a`` (required), ``duration_b`` (required), ``overlap_ms``.
+    """
+    p = coerce_params(params)
+    duration_a = clamp(p.get("duration_a"), 0.1, 600.0, "duration_a")
+    duration_b = clamp(p.get("duration_b"), 0.1, 600.0, "duration_b")
+    overlap = clamp(p.get("overlap_ms", 300), 0.0, 1500.0, "overlap_ms") / 1000.0
+    if overlap >= duration_b:
+        raise FilterError("l_cut overlap must be shorter than clip B.")
+    a_label = str(p.get("a_label") or "0:v").strip("[]")
+    b_label = str(p.get("b_label") or "1:v").strip("[]")
+    delay_ms = int(round(duration_a * 1000))
+    video = graph(
+        f"[{a_label}][{b_label}]concat=n=2:v=1:a=0,setsar=1[vout]"
+    )
+    audio = graph(
+        f"[0:a]atrim=start=0:end={duration_a + overlap:.3f},asetpts=PTS-STARTPTS[la]",
+        f"[1:a]asetpts=PTS-STARTPTS,adelay={delay_ms}|{delay_ms}[lb]",
+        "[la][lb]amix=inputs=2:duration=longest:dropout_transition=0[aout]",
+    )
+    return {"video": video, "audio": audio, "overlap": overlap}
+
+
+def zoom_punch(params: Mapping[str, Any] | None = None) -> str:
+    """Snap zoom on a beat (AE: Zoom Punch).
+
+    Params: ``at_time``, ``scale_to`` (1.02–1.6), ``duration`` (0.04–0.6),
+    ``width``/``height`` (output size, default 1080x1920).
+    """
+    p = coerce_params(params)
+    in_label, out_label = _labels(p)
+    at_time = clamp(p.get("at_time", 2.0), 0.0, 600.0, "at_time")
+    scale_to = clamp(p.get("scale_to", 1.15), 1.02, 1.6, "scale_to")
+    duration = clamp(p.get("duration", 0.15), 0.04, 0.6, "duration")
+    width = int(clamp(p.get("width", 1080), 16, 4320, "width"))
+    height = int(clamp(p.get("height", 1920), 16, 7680, "height"))
+    amount = scale_to - 1.0
+    end = at_time + duration
+    zoom = (
+        f"1+{amount:.4f}*between(t,{at_time:.3f},{end:.3f})"
+    )
+    return graph(
+        segment(
+            in_label,
+            [f"scale=w='iw*({zoom})':h='ih*({zoom})':eval=frame:flags=bicubic"],
+            "zp_zoom",
+        ),
+        segment(
+            "zp_zoom",
+            [
+                f"crop={width}:{height}:(iw-{width})/2:(ih-{height})/2",
+                "setsar=1",
+            ],
+            out_label,
+        ),
+    )
+
+
+def shake(params: Mapping[str, Any] | None = None) -> str:
+    """Impact shake without black borders (AE: Shake / Jitter).
+
+    Params: ``at_time``, ``amplitude`` (px, 1–60), ``duration`` (0.05–1.0),
+    ``frequency`` (2–40), ``width``/``height``.
+    """
+    p = coerce_params(params)
+    in_label, out_label = _labels(p)
+    at_time = clamp(p.get("at_time", 2.0), 0.0, 600.0, "at_time")
+    amplitude = clamp(p.get("amplitude", 10), 1.0, 60.0, "amplitude")
+    duration = clamp(p.get("duration", 0.2), 0.05, 1.0, "duration")
+    frequency = clamp(p.get("frequency", 30), 2.0, 40.0, "frequency")
+    width = int(clamp(p.get("width", 1080), 16, 4320, "width"))
+    height = int(clamp(p.get("height", 1920), 16, 7680, "height"))
+    end = at_time + duration
+    gate = f"between(t,{at_time:.3f},{end:.3f})"
+    x_expr = (
+        f"(iw-{width})/2+{amplitude:.3f}*sin(2*PI*{frequency:.3f}*t)*{gate}"
+    )
+    y_expr = (
+        f"(ih-{height})/2+{amplitude:.3f}*cos(2*PI*{frequency * 1.3:.3f}*t)*{gate}"
+    )
+    return graph(
+        segment(
+            in_label,
+            [f"scale={int(width * 1.08)}:{int(height * 1.08)}:flags=bicubic"],
+            "sh_scaled",
+        ),
+        segment(
+            "sh_scaled",
+            [f"crop={width}:{height}:x='{x_expr}':y='{y_expr}'", "setsar=1"],
+            out_label,
+        ),
+    )
