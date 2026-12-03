@@ -45,6 +45,37 @@ class CompositeTests(unittest.TestCase):
             extra_input_args=[[], ["-loop", "1"]],
         )
 
+    def test_luma_matte(self):
+        graph = composite.luma_matte({"threshold": 100, "feather": 2})
+        self.assertIn("lutyuv=y='if(gt(val,100),255,0)'", graph)
+        self.assertIn("gblur=sigma=2.00", graph)
+        assert_graph_ok(self, graph, self.tmp / "luma_matte.mp4", inputs=[self.green])
+
+    def test_inpaint_patch_and_mask_morphology(self):
+        try:
+            import cv2  # noqa: F401
+        except ImportError:
+            self.skipTest("OpenCV is not installed")
+        patch = composite.build_inpaint_patch(
+            self.green, (20, 20, 60, 40), self.tmp / "patch.png"
+        )
+        self.assertTrue(patch.exists() and patch.stat().st_size > 0)
+        graph = composite.content_aware_fill(
+            {"x": 20, "y": 20, "width": 60, "height": 40,
+             "method": "inpaint", "patch_label": "1:v"}
+        )
+        self.assertIn("overlay=x=20:y=20", graph)
+        assert_graph_ok(
+            self, graph, self.tmp / "inpainted.mp4",
+            inputs=[self.green, patch],
+            extra_input_args=[[], ["-loop", "1"]],
+        )
+        grown = composite.expand_mask_png(self.matte, self.tmp / "grown.png", 3)
+        shrunk = composite.expand_mask_png(self.matte, self.tmp / "shrunk.png", -3)
+        self.assertTrue(grown.exists() and shrunk.exists())
+        with self.assertRaises(FilterError):
+            composite.content_aware_fill({"method": "inpaint"})
+
     def test_blend_mode(self):
         graph = composite.blend_mode({"mode": "screen", "opacity": 0.7})
         self.assertIn("blend=all_mode=screen:all_opacity=0.700", graph)
