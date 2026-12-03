@@ -5,6 +5,7 @@ Covers ``planner.clean_fx`` validation, the render filter chain order, a real
 """
 from __future__ import annotations
 
+import subprocess
 import tempfile
 import unittest
 import wave
@@ -90,8 +91,8 @@ class FxGraphChainTests(unittest.TestCase):
         self.assertEqual(applied, ["glow", "grain"])
         self.assertEqual(inputs, [])
         self.assertTrue(graph.startswith("[0:v]"))
-        self.assertIn("[fx_stage_0]", graph)
-        self.assertIn("[fx_stage_1]", graph)
+        self.assertIn("[fx0_stage_0]", graph)
+        self.assertIn("[fx0_stage_1]", graph)
         self.assertTrue(graph.endswith("[vout]"))
         self.assertEqual(skipped, [])
 
@@ -149,6 +150,133 @@ class FxRenderPathE2E(unittest.TestCase):
         self.assertTrue(result["fx"]["overlay"]["applied"])
         duration = float(probe(output).get("duration") or 0.0)
         self.assertLess(abs(duration - 3.0), 0.6)
+
+
+def _write_clicks(path: Path, times: list[float], duration: float = 2.0) -> None:
+    """Click track with hits at explicit times (asymmetric by design)."""
+    sample_rate = 44100
+    samples = int(sample_rate * duration)
+    audio = np.zeros(samples, dtype=np.float32)
+    for when in times:
+        index = int(when * sample_rate)
+        length = min(samples - index, int(0.03 * sample_rate))
+        if length > 0:
+            audio[index:index + length] = np.hanning(length) * 0.9
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(sample_rate)
+        handle.writeframes((audio * 32767).astype("<i2").tobytes())
+
+
+def _extract_mono(video: Path, wav: Path) -> Path:
+    subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+         "-i", str(video), "-vn", "-ac", "1", "-ar", "44100", str(wav)],
+        check=True,
+    )
+    return wav
+
+
+def _click_times(wav: Path, threshold_ratio: float = 0.35) -> list[float]:
+    with wave.open(str(wav), "rb") as handle:
+        rate = handle.getframerate()
+        frames = handle.getnframes()
+        raw = handle.readframes(frames)
+    data = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+    peak = float(np.abs(data).max()) if data.size else 0.0
+    if peak <= 1e-4:
+        return []
+    threshold = peak * threshold_ratio
+    times: list[float] = []
+    last = -1.0
+    for index in np.where(np.abs(data) > threshold)[0]:
+        moment = index / rate
+        if moment - last > 0.08:
+            times.append(round(float(moment), 3))
+            last = moment
+    return times
+
+
+class TimeWarpSyncE2E(unittest.TestCase):
+    """Music must follow reversed picture, and trap edits must not drift."""
+
+    def _render(self, fx: dict, root: Path) -> Path:
+        clip = make_clip(root / "clip.mp4", seconds=2.0, width=270, height=480,
+                         fps=15, color="teal")
+        music = root / "clicks.wav"
+        _write_clicks(music, [0.2, 0.6, 1.4], 2.0)
+
+        plan = build_plan(2.0, "fast beat sync", [0.2, 0.6, 1.0, 1.4, 1.8])
+        plan["fx"] = fx
+        # Silence the music ducking/SFX so click positions are measurable.
+        plan["audio_mix"] = {"enabled": False}
+        plan = validate_edit_plan(plan, 2.0)
+        output = root / "out.mp4"
+        result = render.render_video(
+            clip, music, output, plan,
+            performance_mode="ultra_low",
+            hardware_accel=False,
+            quality="480p",
+        )
+        self.assertTrue(output.exists() and output.stat().st_size > 0)
+        self.assertTrue(result["fx"]["single_pass"])
+        self.assertEqual(result["fx"]["skipped"], [])
+        return output
+
+    def test_reverse_flips_picture_and_music_together(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        output = self._render({"time_reverse": {"audio_mode": "reverse"}}, root)
+        wav = _extract_mono(output, root / "audio.wav")
+        detected = _click_times(wav)
+        self.assertGreaterEqual(len(detected), 2, detected)
+        mirrored = sorted(round(2.0 - t, 3) for t in (0.2, 0.6, 1.4))
+        for expected in mirrored:
+            self.assertTrue(
+                any(abs(found - expected) < 0.12 for found in detected),
+                f"missing mirrored click {expected}s in {detected}",
+            )
+
+    def test_trap_edit_keeps_the_beat_grid(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        output = self._render(
+            {
+                "trap_edit": {"beat_time": 0.8, "slow_speed": 0.25, "ramp": 0.2},
+                "glow": {"intensity": 0.4},
+            },
+            root,
+        )
+        duration = float(probe(output).get("duration") or 0.0)
+        self.assertLess(abs(duration - 2.0), 0.25, duration)
+        wav = _extract_mono(output, root / "audio.wav")
+        detected = _click_times(wav)
+        for expected in (0.2, 0.6, 1.4):
+            self.assertTrue(
+                any(abs(found - expected) < 0.12 for found in detected),
+                f"missing click {expected}s in {detected}",
+            )
+
+    def test_per_clip_reverse_runs_inside_the_timeline(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        clip = make_clip(root / "clip.mp4", seconds=2.0, width=270, height=480,
+                         fps=15, color="navy")
+        music = root / "clicks.wav"
+        _write_clicks(music, [0.3, 0.9], 2.0)
+        plan = build_plan(2.0, "fast beat sync", [0.3, 0.6, 0.9, 1.2])
+        for segment in plan["segments"][:2]:
+            segment["fx"] = {"reverse": True}
+        plan = validate_edit_plan(plan, 2.0)
+        self.assertTrue(plan["segments"][0]["fx"]["reverse"])
+        with self.assertRaises(MediaError):
+            bad = build_plan(2.0, "fast", [0.5, 1.0, 1.5])
+            bad["segments"][0]["fx"] = {"speed": 2.0}
+            validate_edit_plan(bad, 2.0)
 
 
 class ApiFxJsonE2E(unittest.TestCase):

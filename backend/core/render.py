@@ -490,12 +490,17 @@ _FX_VISUAL_GROUP = (
     "text_on_circle", "lower_third", "caption_sync", "per_char_reveal",
 )
 
-_FX_OVERLAY_GROUP = (
+_FX_COMPOSITE_GROUP = (
     "adjustment_layer", "content_aware_fill", "mask_feather", "mask_expansion",
+)
+
+_FX_WATERMARK_GROUP = (
     "rain", "snow", "sparks", "dust_motes", "confetti",
     "corner_lock", "sliding_watermark", "pulsing_watermark", "logo_reveal",
     "logo_shine",
 )
+
+_FX_OVERLAY_GROUP = _FX_COMPOSITE_GROUP + _FX_WATERMARK_GROUP
 
 
 def _safe_asset(value: Any, workdir: Path) -> Path | None:
@@ -533,6 +538,9 @@ def _build_fx_graph(
     fps: int,
     duration: float,
     workdir: Path,
+    in_label: str = "0:v",
+    out_label: str = "vout",
+    input_offset: int = 0,
 ) -> tuple[str, list[list[str]], list[str], list[dict[str, str]]]:
     """Chain the requested effects of one stage into a single filter_complex."""
     fx = plan.get("fx") or {}
@@ -543,13 +551,21 @@ def _build_fx_graph(
     extra_inputs: list[list[str]] = []
     applied: list[str] = []
     skipped: list[dict[str, str]] = []
-    current = "0:v"
+    current = in_label.strip("[]")
 
     for index, name in enumerate(names):
         params = _fx_params(plan, fx[name])
-        out_label = f"fx_stage_{index}"
+        stage_label = f"fx{input_offset}_stage_{index}"
         params.setdefault("in_label", current)
-        params.setdefault("out_label", out_label)
+        params.setdefault("out_label", stage_label)
+        # The audio side of reverse / ping-pong is mapped once by the finishing
+        # pass; letting the module emit [aout] too would duplicate the label.
+        if name in ("time_reverse", "ping_pong"):
+            params["with_audio"] = False
+        if name == "trap_edit":
+            # Music-led edits keep the beat grid: compress the tail instead of
+            # letting the slow window push the rest of the reel late.
+            params.setdefault("fit", True)
 
         if name in _FX_MULTI_INPUT:
             skipped.append({name: "needs a second video stream"})
@@ -565,7 +581,7 @@ def _build_fx_graph(
                 params.setdefault("height", height)
                 params.setdefault("fps", min(30, fps))
                 params.setdefault("duration", duration)
-                params.setdefault("frames_label", str(1 + len(extra_inputs)))
+                params.setdefault("frames_label", str(1 + input_offset + len(extra_inputs)))
                 spec = getattr(particles, name)(params)
                 segments.append(spec["graph"])
                 extra_inputs.append(
@@ -590,7 +606,7 @@ def _build_fx_graph(
                 if logo is None:
                     skipped.append({name: "needs logo_path inside the job folder"})
                     continue
-                params.setdefault("logo_label", str(1 + len(extra_inputs)))
+                params.setdefault("logo_label", str(1 + input_offset + len(extra_inputs)))
                 if name == "logo_shine":
                     shine = _safe_asset(params.get("shine_path", logo), workdir)
                     if shine is None:
@@ -598,7 +614,7 @@ def _build_fx_graph(
                         continue
                     segments.append(
                         watermark_pro.logo_shine(
-                            {**params, "shine_label": str(1 + len(extra_inputs))}
+                            {**params, "shine_label": str(1 + input_offset + len(extra_inputs))}
                         )
                     )
                     extra_inputs.append(["-loop", "1", "-i", str(shine)])
@@ -610,7 +626,7 @@ def _build_fx_graph(
                 params.setdefault("width", width)
                 params.setdefault("height", height)
                 params.setdefault("duration", min(4.0, duration))
-                params.setdefault("frames_label", str(1 + len(extra_inputs)))
+                params.setdefault("frames_label", str(1 + input_offset + len(extra_inputs)))
                 spec = text_fx.scramble_text(params)
                 segments.append(spec["graph"])
                 extra_inputs.append(
@@ -631,13 +647,13 @@ def _build_fx_graph(
                 params.setdefault("fps", fps)
                 segments.append(builder(params))
             applied.append(name)
-            current = str(params.get("out_label") or out_label)
+            current = str(params.get("out_label") or stage_label)
         except Exception as exc:  # one bad effect must not kill the export
             skipped.append({name: str(exc)[:200]})
 
     if not applied:
         return "", extra_inputs, applied, skipped
-    segments.append(f"[{current}]format=yuv420p[vout]")
+    segments.append(f"[{current}]format=yuv420p[{out_label.strip('[]')}]")
     return ";".join(segments), extra_inputs, applied, skipped
 
 
@@ -685,6 +701,178 @@ def _apply_fx_pass(
             info["error"] = "empty output"
     except Exception as exc:
         info["error"] = str(exc)[:300]
+    finally:
+        temp.unlink(missing_ok=True)
+    return info
+
+
+def _build_audio_warp(plan: dict[str, Any], duration: float) -> tuple[str, str] | None:
+    """Mirror time-warp edits in the audio so picture never fights the music."""
+    fx = plan.get("fx") or {}
+    reverse = fx.get("time_reverse")
+    if reverse is not None and reverse is not False:
+        params = reverse if isinstance(reverse, dict) else {}
+        mode = str(params.get("audio_mode") or "reverse").lower()
+        if mode == "reverse":
+            return (
+                f"[0:a]atrim=start=0:end={duration:.3f},asetpts=PTS-STARTPTS,"
+                "areverse,asetpts=PTS-STARTPTS[aout]",
+                "aout",
+            )
+        if mode == "mute":
+            return (
+                "anullsrc=r=48000:cl=stereo,"
+                f"atrim=start=0:end={duration:.3f},asetpts=PTS-STARTPTS[aout]",
+                "aout",
+            )
+    ping_pong = fx.get("ping_pong")
+    if ping_pong is not None and ping_pong is not False:
+        return (
+            "[0:a]asplit=2[pp_af][pp_ar];"
+            "[pp_ar]areverse,asetpts=PTS-STARTPTS[pp_aback];"
+            "[pp_af][pp_aback]concat=n=2:v=0:a=1[aout]",
+            "aout",
+        )
+    return None
+
+
+def _build_master_finish_graph(
+    plan: dict[str, Any],
+    *,
+    width: int,
+    height: int,
+    duration: float,
+    fps: int,
+    workdir: Path,
+) -> tuple[str, list[list[str]], dict[str, Any]]:
+    """VFX → depth → grade → composite → text → watermark in one graph."""
+    parts: list[str] = []
+    inputs: list[list[str]] = []
+    visual_effects: list[str] = []
+    overlay_effects: list[str] = []
+    skipped: list[dict[str, str]] = []
+    current = "0:v"
+
+    graph, extra, applied, notes = _build_fx_graph(
+        plan, _FX_VISUAL_GROUP,
+        width=width, height=height, fps=fps, duration=duration, workdir=workdir,
+        in_label=current, out_label="stage_visual", input_offset=len(inputs),
+    )
+    skipped.extend(notes)
+    if graph:
+        parts.append(graph)
+        inputs.extend(extra)
+        visual_effects = applied
+        current = "stage_visual"
+
+    grade = ""
+    if build_grade_filter is not None and plan.get("enable_grade", True):
+        try:
+            grade = build_grade_filter(
+                str(plan.get("style") or plan.get("niche") or "cinematic_luxury")
+            )
+        except Exception:
+            grade = ""
+    if grade:
+        parts.append(f"[{current}]{grade}[stage_grade]")
+        current = "stage_grade"
+
+    graph, extra, applied, notes = _build_fx_graph(
+        plan, _FX_COMPOSITE_GROUP,
+        width=width, height=height, fps=fps, duration=duration, workdir=workdir,
+        in_label=current, out_label="stage_composite", input_offset=len(inputs),
+    )
+    skipped.extend(notes)
+    if graph:
+        parts.append(graph)
+        inputs.extend(extra)
+        overlay_effects.extend(applied)
+        current = "stage_composite"
+
+    text_filter = _text_inner_filter(plan, height, duration)
+    if text_filter:
+        parts.append(f"[{current}]{text_filter}[stage_text]")
+        current = "stage_text"
+
+    graph, extra, applied, notes = _build_fx_graph(
+        plan, _FX_WATERMARK_GROUP,
+        width=width, height=height, fps=fps, duration=duration, workdir=workdir,
+        in_label=current, out_label="vout", input_offset=len(inputs),
+    )
+    skipped.extend(notes)
+    if graph:
+        parts.append(graph)
+        inputs.extend(extra)
+        overlay_effects.extend(applied)
+        current = "vout"
+
+    info: dict[str, Any] = {
+        "applied": bool(parts),
+        "visual": {"applied": bool(visual_effects), "effects": visual_effects, "skipped": []},
+        "overlay": {"applied": bool(overlay_effects), "effects": overlay_effects, "skipped": []},
+        "skipped": skipped,
+        "finish": {
+            "grade": bool(grade),
+            "text": bool(text_filter),
+            "fallback_text": bool(text_filter)
+            and "drawtext=" in text_filter
+            and "fontsize=h*" not in text_filter,
+            "applied": False,
+        },
+    }
+    if not parts:
+        return "", inputs, info
+    if current != "vout":
+        parts.append(f"[{current}]format=yuv420p[vout]")
+    info["finish"]["applied"] = bool(grade or text_filter)
+    return ";".join(parts), inputs, info
+
+
+def _apply_master_finish(
+    output: Path,
+    plan: dict[str, Any],
+    *,
+    width: int,
+    height: int,
+    duration: float,
+    fps: int,
+    preset: str,
+    crf: int,
+) -> dict[str, Any]:
+    """Render VFX, grade, composite, text and watermark in ONE ffmpeg command."""
+    graph, extra_inputs, info = _build_master_finish_graph(
+        plan, width=width, height=height, duration=duration, fps=fps,
+        workdir=output.parent,
+    )
+    if not graph:
+        return info
+    temp = output.with_name(output.stem + ".finish.mp4")
+    audio = _build_audio_warp(plan, duration)
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(output)]
+    for args in extra_inputs:
+        cmd.extend(args)
+    filter_complex = graph if audio is None else graph + ";" + audio[0]
+    cmd.extend(["-filter_complex", filter_complex, "-map", "[vout]"])
+    if audio is None:
+        cmd.extend(["-map", "0:a?", "-c:a", "copy"])
+    else:
+        cmd.extend(["-map", f"[{audio[1]}]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000"])
+    cmd.extend([
+        "-t", f"{max(0.1, float(duration)):.3f}",
+        "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(temp),
+    ])
+    try:
+        run(cmd, timeout=1800)
+        if temp.exists() and temp.stat().st_size > 0:
+            temp.replace(output)
+            info["applied"] = True
+        else:
+            info["applied"] = False
+            info["error"] = "empty output"
+    except Exception as exc:
+        info["applied"] = False
+        info["error"] = str(exc)[:400]
     finally:
         temp.unlink(missing_ok=True)
     return info
@@ -822,8 +1010,13 @@ def render_video(
                 chain.append(_draw(brand, 18, "white@0.55", x="w*0.06", y="h*0.93"))
 
         label = f"v{i}"
+        # Per-clip reverse is timing-neutral, so it can run inside the segment
+        # chain before the scale/pad stage without disturbing xfade offsets.
+        segment_fx = seg.get("fx") or {}
+        segment_prefix = "reverse,setpts=PTS-STARTPTS," if segment_fx.get("reverse") else ""
         filter_parts.append(
             f"[0:v]trim=start={start}:duration={dur},setpts=PTS-STARTPTS,"
+            + segment_prefix
             + ",".join(chain)
             + f"[{label}]"
         )
@@ -1064,37 +1257,18 @@ def render_video(
         except Exception as exc:
             speed_info = {"enabled": False, "error": str(exc)[:300]}
 
-    # Effect modules: time ops + VFX + depth run before the grade so the look
-    # pass grades the final pixels (speed → camera → vfx → depth → grade).
-    fx_visual = _apply_fx_pass(
-        output, plan, _FX_VISUAL_GROUP,
+    # One finishing command: time ops + VFX + depth → grade → composite →
+    # text → particles/watermark.  Every stage shares a single encode so the
+    # look never goes through three generations of compression.
+    master = _apply_master_finish(
+        output, plan,
         width=width, height=height, duration=float(duration), fps=fps,
         preset=preset, crf=crf,
     )
-    if fx_visual.get("applied"):
-        used = {"encoder": "libx264", "args": [], "hardware": False}
-
-    # Grade (per niche) + text templates (safe zones / contrast / skin-tone)
-    # applied as a finishing pass so text is rock-steady above camera motion.
-    finish_info = _apply_finish_pass(
-        output,
-        plan,
-        height=height,
-        duration=float(duration),
-        fps=fps,
-        preset=preset,
-        crf=crf,
-    )
-    if finish_info.get("applied"):
-        used = {"encoder": "libx264", "args": [], "hardware": False}
-
-    # Composite / particles / watermark go last so they stay above grade+text.
-    fx_overlay = _apply_fx_pass(
-        output, plan, _FX_OVERLAY_GROUP,
-        width=width, height=height, duration=float(duration), fps=fps,
-        preset=preset, crf=crf,
-    )
-    if fx_overlay.get("applied"):
+    finish_info = master["finish"]
+    fx_visual = master["visual"]
+    fx_overlay = master["overlay"]
+    if master.get("applied"):
         used = {"encoder": "libx264", "args": [], "hardware": False}
 
     info = probe(output)
@@ -1115,7 +1289,13 @@ def render_video(
         "speed_ramp": speed_info,
         "camera_fx": camera_info,
         "finish": finish_info,
-        "fx": {"visual": fx_visual, "overlay": fx_overlay},
+        "fx": {
+            "visual": fx_visual,
+            "overlay": fx_overlay,
+            "skipped": master.get("skipped", []),
+            "single_pass": bool(master.get("applied")),
+            "error": master.get("error"),
+        },
     }
 
 
