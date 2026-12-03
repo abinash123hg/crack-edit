@@ -63,6 +63,69 @@ The browser UI requires multiple clips + music. The API also accepts a single so
 
 ---
 
+## Effect modules (VFX batch)
+
+Nine CPU-only modules in `backend/core/` build FFmpeg filter graphs for the
+planner and renderer. Every function takes a params dict and returns a complete
+`filter_complex` string that reads `[0:v]` and writes `[vout]` (two-input
+helpers use `[1:v]`). Because the labels are parameters, graphs chain together.
+
+| Module | Functions |
+| --- | --- |
+| `time_ops.py` | `time_reverse`, `freeze_frame`, `ping_pong`, `hold_keyframe`, `time_stretch` |
+| `transitions.py` | `whip_pan`, `jump_cut`, `flash_frame`, `j_cut`, `l_cut`, `zoom_punch`, `shake` |
+| `trap_edit.py` | `trap_edit` (hard slow on the beat, instant snap back) |
+| `vfx.py` | `glow`, `motion_blur`, `echo_trail`, `ripple`, `turbulent_displace`, `venetian_blinds`, `lens_flare`, `grain`, `scanlines`, `chromatic_aberration`, `vignette`, `split_screen`, `drop_shadow`, `find_edges` |
+| `depth_fx.py` | `parallax_25d`, `dolly_zoom`, `rack_focus`, `depth_of_field`, `warp_stabilize` |
+| `text_fx.py` | `kinetic_text`, `scramble_text`, `text_on_circle`, `lower_third`, `caption_sync`, `per_char_reveal` |
+| `watermark_pro.py` | `corner_lock`, `sliding_watermark`, `pulsing_watermark`, `logo_reveal`, `logo_shine`, `brand_logo_png` |
+| `composite.py` | `chroma_key`, `luma_key`, `track_matte`, `blend_mode`, `adjustment_layer`, `content_aware_fill`, `mask_feather`, `mask_expansion` |
+| `particles.py` | `rain`, `snow`, `sparks`, `dust_motes`, `confetti` (Pillow PNG sequences) |
+
+### Enabling them from the editor / API
+
+The frontend sends one `fx_json` form field (a JSON object). Keys are module
+function names; values are `true` for defaults or a params object:
+
+```json
+{
+  "glow": {"intensity": 0.5},
+  "grain": {"amount": 10},
+  "trap_edit": {"beat_time": 1.8, "slow_speed": 0.1},
+  "kinetic_text": {"style": "pop"},
+  "rain": {"count": 60},
+  "corner_lock": {"corner": "br", "brand_text": "EMERALD PULSE"}
+}
+```
+
+`backend.core.planner.clean_fx` validates the object (known keys only, ≤16
+effects, finite numbers). `/api/analyze`, `/api/render` and `/api/edit` all
+accept `fx_json`; the validated object lands in `plan["fx"]`.
+
+### Render order
+
+`speed_ramp → camera_fx → time_ops/VFX/depth → grade → text → composite/particles/watermark`
+
+Two dedicated passes implement this: a visual pass before the grade/text finish
+pass, and an overlay pass after it, so composites always sit above text. Each
+stage reports `performance.fx.visual` / `performance.fx.overlay` with the
+effects that ran and any that were skipped (and why).
+
+### Honest limits
+
+- Time-warp effects (`reverse`, `freeze`, `trap`, `ping_pong`) re-time video
+  only; the mixed audio track is not time-warped. Output is trimmed back to the
+  plan duration, so `trap_edit` shifts later frames instead of extending the reel.
+- Two-stream effects (`blend_mode`, `track_matte`, `split_screen`, `whip_pan`,
+  `j_cut`/`l_cut`, `parallax_25d`, `warp_stabilize`, `chroma_key`) need a second
+  video input. The single-timeline renderer reports them under `skipped` instead
+  of pretending they ran.
+- `lens_flare`, logo watermarking and `scramble_text` need an asset or Pillow.
+  A logo is auto-generated from the brand text when `logo_path` is absent, and
+  all asset paths must live inside the job folder.
+- `scramble_text`, the particle generators and `brand_logo_png` require Pillow
+  (listed in `requirements.txt`).
+
 ## Performance profiles
 
 Selected by available RAM / CPU cores, or forced in UI / API.
