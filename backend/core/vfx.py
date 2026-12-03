@@ -22,6 +22,7 @@ __all__ = [
     "drop_shadow",
     "echo_trail",
     "find_edges",
+    "freeze_mb",
     "glow",
     "grain",
     "lens_flare",
@@ -102,6 +103,43 @@ def echo_trail(params: Mapping[str, Any] | None = None) -> str:
             "format=yuv420p",
         ],
         out_label,
+    )
+
+
+def freeze_mb(params: Mapping[str, Any] | None = None) -> str:
+    """Directional motion smear (AE: Motion Blur at 0° / 90°).
+
+    A shifted copy is blurred and screened over the source, which reads as a
+    frozen-frame smear without needing optical flow.
+
+    Params: ``direction`` (left/right/up/down), ``amount`` (2–40 px),
+    ``opacity`` (0–1), ``sigma`` (0–20).
+    """
+    p = coerce_params(params)
+    in_label, out_label = _labels(p)
+    direction = str(p.get("direction") or "left").lower()
+    if direction not in {"left", "right", "up", "down"}:
+        raise FilterError("freeze_mb direction must be left, right, up or down.")
+    amount = int(clamp(p.get("amount", 12), 2, 40, "amount"))
+    opacity = clamp(p.get("opacity", 0.6), 0.0, 1.0, "opacity")
+    sigma = clamp(p.get("sigma", max(0.5, amount / 4), ), 0.0, 20.0, "sigma")
+    if direction == "left":
+        geometry = f"crop=iw-{amount}:ih:{amount}:0,pad=iw+{amount}:ih:0:0:black@0"
+    elif direction == "right":
+        geometry = f"crop=iw-{amount}:ih:0:0,pad=iw+{amount}:ih:{amount}:0:black@0"
+    elif direction == "up":
+        geometry = f"crop=iw:ih-{amount}:0:{amount},pad=iw:ih+{amount}:0:0:black@0"
+    else:
+        geometry = f"crop=iw:ih-{amount}:0:0,pad=iw:ih+{amount}:0:{amount}:black@0"
+    return graph(
+        f"[{in_label}]split=2[mb_base][mb_smear]",
+        segment(
+            "mb_smear",
+            [geometry, f"gblur=sigma={sigma:.2f}:steps=2", "format=yuv420p"],
+            "mb_shifted",
+        ),
+        f"[mb_base][mb_shifted]blend=all_mode=screen:all_opacity={opacity:.3f},"
+        f"format=yuv420p[{out_label}]",
     )
 
 

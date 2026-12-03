@@ -37,6 +37,14 @@ class VfxTests(unittest.TestCase):
         self.assertIn("lagfun=decay=0.600", graph)
         assert_graph_ok(self, graph, self.tmp / "echo.mp4", inputs=[self.clip])
 
+    def test_freeze_mb(self):
+        graph = vfx.freeze_mb({"direction": "right", "amount": 10, "opacity": 0.5})
+        self.assertIn("all_opacity=0.500", graph)
+        self.assertIn("crop=iw-10:ih:0:0", graph)
+        assert_graph_ok(self, graph, self.tmp / "freezemb.mp4", inputs=[self.clip])
+        with self.assertRaises(FilterError):
+            vfx.freeze_mb({"direction": "sideways"})
+
     def test_ripple_and_turbulence(self):
         ripple = vfx.ripple({"strength": 6, "radius": 120})
         self.assertIn("geq=lum=", ripple)
