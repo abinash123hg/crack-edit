@@ -56,6 +56,25 @@ class ParticleTests(unittest.TestCase):
     def test_confetti(self):
         self._check(particles.confetti, "confetti")
 
+    def test_physics_params(self):
+        spec = particles.rain(
+            {
+                **self._common(),
+                "density": 14,
+                "speed": 2.0,
+                "size": 1.6,
+                "wind": 120,
+            }
+        )
+        self.assertEqual(spec["particles"], 14)
+        assert_graph_ok(
+            self, spec["graph"], self.tmp / "physics.mp4",
+            inputs=[self.clip, Path(spec["frames_dir"]) / "%04d.png"],
+            extra_input_args=[[], ["-framerate", str(spec["fps"])]],
+        )
+        with self.assertRaises(FilterError):
+            particles.snow({**self._common(), "speed": "fast"})
+
     def test_requires_workdir(self):
         with self.assertRaises(FilterError):
             particles.rain({"duration": 0.3})

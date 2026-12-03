@@ -8,7 +8,9 @@ input to ``[1:v]`` (or ``frames_label``).
 """
 from __future__ import annotations
 
+import json
 import math
+import os
 import random
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -36,12 +38,58 @@ def _params(params: Mapping[str, Any] | None, default_count: int) -> dict[str, A
     p["height"] = int(clamp(p.get("height", 1920), 16, 3840, "height"))
     p["fps"] = int(clamp(p.get("fps", 15), 6, 60, "fps"))
     p["duration"] = clamp(p.get("duration", 3.0), 0.2, 30.0, "duration")
-    p["count"] = int(clamp(p.get("count", default_count), 1, 400, "count"))
+    p["count"] = int(clamp(p.get("density", p.get("count", default_count)), 1, 400, "count"))
+    p["speed"] = clamp(p.get("speed", 1.0), 0.05, 5.0, "speed")
+    p["size"] = clamp(p.get("size", 1.0), 0.2, 4.0, "size")
+    p["wind"] = clamp(p.get("wind", 0.0), -600.0, 600.0, "wind")
     p["seed"] = int(clamp(p.get("seed", 7), 0, 10**6, "seed"))
     p["label"] = str(p.get("frames_label") or "1:v").strip("[]")
     p["out_label"] = str(p.get("out_label") or "vout").strip("[]")
     p["in_label"] = str(p.get("in_label") or "0:v").strip("[]")
     return p
+
+
+ASSET_ENV = "CRACK_EDIT_ASSETS"
+
+
+def asset_root() -> Path:
+    """Where ``generate_assets.py`` writes reusable sequences."""
+    override = os.environ.get(ASSET_ENV)
+    if override:
+        return Path(override)
+    return Path(__file__).resolve().parents[2] / "assets" / "generated"
+
+
+def _cached_sequence(name: str, p: Mapping[str, Any], count: int) -> dict[str, Any] | None:
+    """Reuse a pre-generated sequence when its parameters match exactly."""
+    folder = asset_root() / name
+    meta = folder / "meta.json"
+    if not meta.exists() or not (folder / "0000.png").exists():
+        return None
+    try:
+        data = json.loads(meta.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if (
+        int(data.get("width", -1)),
+        int(data.get("height", -1)),
+        int(data.get("fps", -1)),
+        int(data.get("count", -1)),
+    ) != (p["width"], p["height"], p["fps"], count):
+        return None
+    return {
+        "graph": graph(
+            f"[{p['in_label']}]format=yuv420p[pt_base]",
+            f"[{p['label']}]format=rgba[pt_layer]",
+            f"[pt_base][pt_layer]overlay=x=0:y=0:format=auto,"
+            f"format=yuv420p[{p['out_label']}]",
+        ),
+        "frames_dir": str(folder),
+        "fps": p["fps"],
+        "count": count,
+        "particles": p["count"],
+        "cached": True,
+    }
 
 
 def _write_sequence(
@@ -56,15 +104,41 @@ def _write_sequence(
 
     width, height, fps = p["width"], p["height"], p["fps"]
     count = max(2, int(round(p["duration"] * fps)))
+    cached = _cached_sequence(name, p, count)
+    if cached is not None:
+        return cached
     folder = Path(p["workdir"]) / name
     folder.mkdir(parents=True, exist_ok=True)
     rng = random.Random(p["seed"])
-    state = {"rng": rng, "width": width, "height": height, "count": p["count"]}
+    state = {
+        "rng": rng,
+        "width": width,
+        "height": height,
+        "count": p["count"],
+        "speed": p.get("speed", 1.0),
+        "size": p.get("size", 1.0),
+        "wind": p.get("wind", 0.0),
+    }
     for index in range(count):
         image = Image.new("RGBA", (width, height), (0, 0, 0, 0))
         painter = ImageDraw.Draw(image)
         draw(painter, state, index / float(fps))
         image.save(folder / f"{index:04d}.png")
+    (folder / "meta.json").write_text(
+        json.dumps(
+            {
+                "kind": name,
+                "width": width,
+                "height": height,
+                "fps": fps,
+                "count": count,
+                "duration": p["duration"],
+                "seed": p.get("seed", 0),
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     return {
         "graph": graph(
             f"[{p['in_label']}]format=yuv420p[pt_base]",
@@ -75,6 +149,8 @@ def _write_sequence(
         "frames_dir": str(folder),
         "fps": fps,
         "count": count,
+        "particles": p["count"],
+        "cached": False,
     }
 
 
@@ -95,12 +171,15 @@ def rain(params: Mapping[str, Any] | None = None) -> dict[str, Any]:
 
     def _draw(painter: Any, state: Mapping[str, Any], t: float) -> None:
         height = state["height"]
+        scale = state["size"]
         for x, y, speed, length in drops:
-            head = (y + speed * 900 * t) % (height + length)
+            length *= scale
+            head = (y + speed * 900 * t * state["speed"]) % (height + length)
+            drift = state["wind"] * t
             painter.line(
-                [(x, head), (x + 3, head + length)],
+                [(x + drift, head), (x + drift + 3 * scale, head + length)],
                 fill=color + (170,),
-                width=2,
+                width=max(1, int(2 * scale)),
             )
 
     return _write_sequence("rain", p, _draw)
@@ -123,8 +202,9 @@ def snow(params: Mapping[str, Any] | None = None) -> dict[str, Any]:
     def _draw(painter: Any, state: Mapping[str, Any], t: float) -> None:
         height, width = state["height"], state["width"]
         for x, y, speed, size, sway in flakes:
-            cx = (x + math.sin(t * sway + x) * 26) % width
-            cy = (y + speed * t) % height
+            size *= state["size"]
+            cx = (x + math.sin(t * sway + x) * 26 + state["wind"] * t) % width
+            cy = (y + speed * t * state["speed"]) % height
             painter.ellipse(
                 [cx - size, cy - size, cx + size, cy + size],
                 fill=(255, 255, 255, 210),
@@ -153,8 +233,9 @@ def sparks(params: Mapping[str, Any] | None = None) -> dict[str, Any]:
 
     def _draw(painter: Any, state: Mapping[str, Any], t: float) -> None:
         for angle, speed, size in bits:
-            distance = speed * t
-            x = origin_x + math.cos(angle) * distance
+            size *= state["size"]
+            distance = speed * t * state["speed"]
+            x = origin_x + math.cos(angle) * distance + state["wind"] * t
             y = origin_y + math.sin(angle) * distance + 260 * t * t
             fade = max(0.0, 1.0 - t / 2.2)
             if fade <= 0:
@@ -180,8 +261,9 @@ def dust_motes(params: Mapping[str, Any] | None = None) -> dict[str, Any]:
     def _draw(painter: Any, state: Mapping[str, Any], t: float) -> None:
         width, height = state["width"], state["height"]
         for x, y, speed, size, phase in motes:
-            cx = (x + math.sin(t * 0.8 + phase) * 30) % width
-            cy = (y - speed * t) % height
+            size *= state["size"]
+            cx = (x + math.sin(t * 0.8 + phase) * 30 + state["wind"] * t) % width
+            cy = (y - speed * t * state["speed"]) % height
             painter.ellipse(
                 [cx - size, cy - size, cx + size, cy + size],
                 fill=(255, 250, 220, 120),
@@ -219,10 +301,12 @@ def confetti(params: Mapping[str, Any] | None = None) -> dict[str, Any]:
     def _draw(painter: Any, state: Mapping[str, Any], t: float) -> None:
         height = state["height"]
         for x, y, speed, size, spin, color in bits:
-            cy = (y + speed * t) % (height + 60)
+            size *= state["size"]
+            cy = (y + speed * t * state["speed"]) % (height + 60)
             angle = spin * t
             dx = math.cos(angle) * size
             dy = math.sin(angle) * size * 0.5
+            x += state["wind"] * t
             painter.polygon(
                 [(x - dx, cy - dy), (x + dx, cy - dy),
                  (x + dx, cy + dy), (x - dx, cy + dy)],
