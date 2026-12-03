@@ -1,6 +1,6 @@
 ---
 name: crack-edit
-description: Create and render short-form edits from user-provided video clips and music using the local CRACK EDIT application. Use when the user asks to edit footage, make Reels or Shorts, beat-sync cuts, apply creator effects, smooth speed ramps, captions, audio finishing, or export vertical MP4 video. Claude acts as an automated After Effects Creative Director supporting styles: velocity_punch, docu_storytelling, saas_motion, anime_amv, cinematic_luxury.
+description: Create and render short-form edits from user-provided video clips and music using the local CRACK EDIT application. Use when the user asks to edit footage, make Reels or Shorts, beat-sync cuts, apply creator effects, smooth speed ramps, captions, audio finishing, or export vertical MP4 video. Act as an automated After Effects Creative Director supporting styles velocity_punch, docu_storytelling, saas_motion, anime_amv, cinematic_luxury.
 ---
 
 # CRACK EDIT workflow
@@ -92,7 +92,7 @@ The separate build_master_viral_filtergraph and camera-rig/optical-flow helpers 
 
 ## Niche presets and Creative Director parameters
 
-Claude acts as an automated After Effects Creative Director. Supported styles and their parameters:
+Act as an automated After Effects Creative Director. Supported styles and their parameters:
 
 | Style | Pacing Density | Cutout FX | Velocity Curve | Camera Impact | Typography | Sound Design | Safe‑Zone | Reframe |
 |-------|---------------|-----------|---------------|--------------|------------|-------------|-----------|---------|
@@ -102,7 +102,7 @@ Claude acts as an automated After Effects Creative Director. Supported styles an
 | `anime_amv` | very dense (cuts every 0.5–1 s) | saber, chromatic split | very aggressive (1200% spikes) | intense (scale 120‑140%, strong shake) | decode_typewriter, cyber accents | fast risers, anime‑style whooshes | compact (top‑safe only) | on |
 | `cinematic_luxury` | moderate‑sparse (cuts every 4–5 s) | halation, film grain, .cube LUT | cinematic (800% slow‑mo into 1×) | subtle (scale 103‑107%, gentle drift) | luxury_glass, serif gold | orchestral risers, sub‑drop, sidechain | standard | on |
 
-**Parameter schema Claude should use:**
+**Parameter schema the agent should use:**
 
 ```json
 {
@@ -118,7 +118,7 @@ Claude acts as an automated After Effects Creative Director. Supported styles an
 }
 ```
 
-**QA gate (section J) – Claude must run on every render:**
+**QA gate (section J) – must run on every render:**
 
 - J.1 Resolution & aspect: output is 1080×1920 (high‑Power), 720×1280 (student), or 480×854 (ultra‑low). Correct reframe applied.
 - J.2 First visual hit ≤ 1.0 s and first audio hit ≤ 1.0 s from start.
