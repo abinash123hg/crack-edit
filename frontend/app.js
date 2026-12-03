@@ -143,6 +143,7 @@ function formData(reuseAnalysis = false) {
   data.append("text_placement", $("textPlacement").value || "center_3d");
   data.append("sync_text_to_beats", $("syncTextToBeats").checked ? "true" : "false");
   data.append("fx_json", JSON.stringify(fxPayload()));
+  data.append("per_clip_fx", $("perClipFx").value || "");
 
   data.append("style", $("nichePreset").value || "");
   data.append("niche", $("nichePreset").value || "");

@@ -290,6 +290,32 @@ def _apply_speed_options(plan: dict, enable_bezier_ramp: bool) -> dict:
     return plan
 
 
+def _apply_per_clip_fx(plan: dict, spec: str) -> dict:
+    """Consume the editor's ``1:reverse,3:reverse`` per-clip time toggles."""
+    raw = (spec or "").strip()
+    if not raw:
+        return plan
+    segments = plan.get("segments") or []
+    for token in raw.split(","):
+        token = token.strip()
+        if not token:
+            continue
+        if ":" not in token:
+            raise MediaError("per_clip_fx must look like 1:reverse,3:reverse.")
+        index_text, name = token.split(":", 1)
+        try:
+            index = int(index_text) - 1
+        except ValueError as exc:
+            raise MediaError("per_clip_fx clip numbers must be integers.") from exc
+        if name.strip().lower() != "reverse":
+            raise MediaError("per_clip_fx only supports reverse.")
+        if not 0 <= index < len(segments):
+            raise MediaError("per_clip_fx clip number is out of range.")
+        segments[index]["fx"] = {"reverse": True}
+    plan["segments"] = segments
+    return plan
+
+
 def _apply_fx_options(plan: dict, fx_json: str) -> dict:
     """Consume the frontend's effect-module JSON into the render plan."""
     raw = (fx_json or "").strip()
@@ -431,6 +457,7 @@ async def analyze(
     sync_text_to_beats: bool | None = Form(None),
     enable_bezier_ramp: bool = Form(False),
     fx_json: str = Form("{}"),
+    per_clip_fx: str = Form(""),
 ):
     _cleanup_old_jobs()
     job_id = str(uuid.uuid4())[:12]
@@ -449,6 +476,7 @@ async def analyze(
         )
         plan = _apply_speed_options(plan, enable_bezier_ramp)
         plan = _apply_fx_options(plan, fx_json)
+        plan = _apply_per_clip_fx(plan, per_clip_fx)
         return _build_analysis_response(
             job_id, folder, source, duration, clip_count, audio_path,
             beats_info, plan, studio,
@@ -494,6 +522,7 @@ async def render(
     sync_text_to_beats: bool | None = Form(None),
     enable_bezier_ramp: bool = Form(False),
     fx_json: str = Form("{}"),
+    per_clip_fx: str = Form(""),
 ):
     _cleanup_old_jobs()
     folder = WORK / job_id if job_id else WORK / str(uuid.uuid4())[:12]
@@ -537,6 +566,7 @@ async def render(
         )
         edit_plan = _apply_speed_options(edit_plan, enable_bezier_ramp)
         edit_plan = _apply_fx_options(edit_plan, fx_json)
+        edit_plan = _apply_per_clip_fx(edit_plan, per_clip_fx)
         edit_plan = validate_edit_plan(edit_plan, duration)
 
         render_source = source
@@ -698,6 +728,7 @@ async def edit(
     sync_text_to_beats: bool | None = Form(None),
     enable_bezier_ramp: bool = Form(False),
     fx_json: str = Form("{}"),
+    per_clip_fx: str = Form(""),
 ):
     _cleanup_old_jobs()
     job_id = str(uuid.uuid4())[:12]
@@ -732,6 +763,7 @@ async def edit(
         )
         edit_plan = _apply_speed_options(edit_plan, enable_bezier_ramp)
         edit_plan = _apply_fx_options(edit_plan, fx_json)
+        edit_plan = _apply_per_clip_fx(edit_plan, per_clip_fx)
         edit_plan = validate_edit_plan(edit_plan, duration)
         studio = _studio_payload(
             watermark_brand, watermark_style, camera_mode, cutout_mode,
