@@ -317,6 +317,22 @@ def write_retention_plan(plan: dict[str, Any], path: str | Path) -> str:
     return str(destination)
 
 
+# Effect modules added in the VFX batch.  A plan may name them in ``effects``
+# and configure them through the validated ``fx`` object (see ``clean_fx``).
+FX_EFFECT_NAMES = {
+    "time_reverse", "freeze_frame", "ping_pong", "hold_keyframe", "time_stretch",
+    "trap_edit", "whip_pan", "jump_cut", "flash_frame", "j_cut", "l_cut",
+    "zoom_punch", "shake", "glow", "motion_blur", "echo_trail", "ripple",
+    "turbulent_displace", "venetian_blinds", "lens_flare", "grain", "scanlines",
+    "chromatic_aberration", "vignette", "split_screen", "drop_shadow", "find_edges",
+    "parallax_25d", "dolly_zoom", "rack_focus", "depth_of_field", "warp_stabilize",
+    "kinetic_text", "scramble_text", "text_on_circle", "lower_third", "caption_sync",
+    "per_char_reveal", "chroma_key", "luma_key", "track_matte", "blend_mode",
+    "adjustment_layer", "content_aware_fill", "mask_feather", "mask_expansion",
+    "rain", "snow", "sparks", "dust_motes", "confetti",
+    "corner_lock", "sliding_watermark", "pulsing_watermark", "logo_reveal", "logo_shine",
+}
+
 # Expanded creator effects — kept lightweight, pure FFmpeg
 CREATOR_EFFECTS = {
     # Original
@@ -577,6 +593,55 @@ def _clean_segment_speed_ramp(value: Any, index: int) -> dict[str, Any]:
     return {"enabled": True, "keyframes": cleaned}
 
 
+def _clean_fx_value(value: Any, key: str) -> Any:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        number = float(value)
+        if not math.isfinite(number):
+            raise MediaError(f"fx '{key}' must be finite.")
+        return number
+    if isinstance(value, str):
+        return value[:200]
+    if isinstance(value, (list, tuple)):
+        if len(value) > 32:
+            raise MediaError(f"fx '{key}' has too many values.")
+        return [_clean_fx_value(item, key) for item in value]
+    if isinstance(value, dict):
+        if len(value) > 16:
+            raise MediaError(f"fx '{key}' has too many settings.")
+        return {str(k)[:40]: _clean_fx_value(v, key) for k, v in value.items()}
+    raise MediaError(f"fx '{key}' contains an unsupported value.")
+
+
+def clean_fx(raw: Any) -> dict[str, Any]:
+    """Validate the ``fx`` object that configures the effect modules.
+
+    Keys are module function names (``glow``, ``trap_edit``, ``rain`` …).  A key
+    maps to ``true`` (defaults), ``false`` (disabled, dropped) or a params dict.
+    """
+    if raw in (None, ""):
+        return {}
+    if not isinstance(raw, dict):
+        raise MediaError("fx settings must be an object.")
+    if len(raw) > 16:
+        raise MediaError("fx settings accept at most 16 effects.")
+    clean: dict[str, Any] = {}
+    for name, value in raw.items():
+        key = str(name).strip().lower()
+        if key not in FX_EFFECT_NAMES:
+            raise MediaError(f"fx effect '{key}' is not supported.")
+        if value is True:
+            clean[key] = True
+            continue
+        if value is False or value is None:
+            continue
+        if not isinstance(value, dict):
+            raise MediaError(f"fx '{key}' must be true or a settings object.")
+        clean[key] = _clean_fx_value(value, key)
+    return clean
+
+
 def validate_edit_plan(plan: dict[str, Any], source_duration: float) -> dict[str, Any]:
     """Reject malformed or unsafe client plans before building an FFmpeg graph."""
     if not isinstance(plan, dict):
@@ -618,7 +683,7 @@ def validate_edit_plan(plan: dict[str, Any], source_duration: float) -> dict[str
     if not isinstance(transition, str) or transition not in {"cut", "fade", "dissolve", "wipe", "slide", "iris", "tv_close", "glitch"}:
         raise MediaError("Unsupported timeline transition.")
     effects = plan.get("effects", [])
-    allowed_effects = set(CREATOR_EFFECTS) | {
+    allowed_effects = set(CREATOR_EFFECTS) | set(FX_EFFECT_NAMES) | {
         "subtle_punch_zoom", "zoom_out", "contrast", "vignette", "impact_flash",
         "sharpen", "fade_in", "fade_out", "monochrome", "sepia", "soft_blur",
         "warm_tone", "cool_tone", "mirror", "flip_vertical", "letterbox",
@@ -665,6 +730,7 @@ def validate_edit_plan(plan: dict[str, Any], source_duration: float) -> dict[str
     clean["duration"] = round(duration, 3)
     clean["transition"] = transition
     clean["effects"] = list(dict.fromkeys(effects))
+    clean["fx"] = clean_fx(plan.get("fx"))
     clean_segments: list[dict[str, Any]] = []
     for index, item in enumerate(segments):
         entry: dict[str, Any] = {
