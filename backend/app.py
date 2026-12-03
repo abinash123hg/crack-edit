@@ -30,6 +30,7 @@ from .core.media import (
 )
 from .core.planner import NICHE_STYLES, build_plan, resolve_style, validate_edit_plan, write_retention_plan
 from .core.reframe import reframe_to_portrait
+from .core.visual_analysis import plan_shot_selection, trim_window
 from .core.render import detect_hardware_encoder, make_proxy, render_video, resolve_quality
 from .core.speed_ramp import apply_speed_ramp
 from .core.pro_pipeline import burn_subtitles, mix_audio_tracks, quality_check, transcribe_to_srt
@@ -187,13 +188,50 @@ async def build_source(
     video: UploadFile | None,
     clips: list[UploadFile] | None,
     folder: Path,
-) -> tuple[Path, float]:
+    *,
+    style: str = "velocity_punch",
+    smart_shot_selection: bool = True,
+) -> tuple[Path, float, dict]:
+    """Join the uploads into one silent source and pick the best window per clip.
+
+    Returns ``(source, duration, shot_selection)``.  When smart selection is on
+    each clip contributes its highest-scoring 1.2–2.8 s window instead of its
+    opening seconds; if anything about that fails we fall back to the original
+    full-length join so a render never breaks over analysis.
+    """
     source, clip_paths, total = await prepare_inputs(video, clips, folder)
-    if clip_paths and len(clip_paths) > 1:
-        joined = folder / "joined.mp4"
-        join_video_clips(clip_paths, joined)
-        return joined, total
-    return source, total
+    if not clip_paths or len(clip_paths) < 2:
+        return source, total, {"enabled": False, "reason": "single_source"}
+
+    joined = folder / "joined.mp4"
+    selection: dict = {"enabled": False, "reason": "disabled"}
+    if smart_shot_selection:
+        try:
+            selection = plan_shot_selection(
+                clip_paths, style=style, max_total=MAX_COMBINED_SECONDS
+            )
+            shots_dir = folder / "shots"
+            trimmed: list[Path] = []
+            for shot in selection.get("shots") or []:
+                trimmed.append(
+                    trim_window(
+                        shot["clip"],
+                        shots_dir / f"shot_{shot['index'] + 1:02d}.mp4",
+                        float(shot["start"]),
+                        float(shot["duration"]),
+                    )
+                )
+            if len(trimmed) >= 2:
+                join_video_clips(trimmed, joined)
+                info = probe(joined)
+                selection["enabled"] = True
+                return joined, float(info["duration"]), selection
+        except Exception as exc:  # analysis must never block an edit
+            selection = {"enabled": False, "reason": "fallback", "error": str(exc)[:200]}
+
+    join_video_clips(clip_paths, joined)
+    info = probe(joined)
+    return joined, float(info["duration"]), selection
 
 
 def _analysis_file(folder: Path) -> Path:
@@ -341,18 +379,21 @@ def _build_analysis_response(
     beats_info: dict,
     plan: dict,
     studio: dict,
+    shot_selection: dict | None = None,
 ) -> dict:
     plan = _apply_plan_options(plan, studio, str(plan.get("quality") or "auto"))
     validated = validate_edit_plan(plan, duration)
     write_retention_plan(validated, folder / "retention_plan.json")
     payload = {
         "job_id": job_id,
+        "shot_selection": shot_selection or {"enabled": False},
         "source": {
             "path": str(source),
             "duration": round(duration, 3),
             "clip_count": clip_count,
             "beat_synced": bool(beats_info.get("beats")),
             "resolution": "auto",
+            "shot_selection": shot_selection or {"enabled": False},
         },
         "analysis_path": str(_analysis_file(folder)),
         "plan": validated,
@@ -378,6 +419,7 @@ def _build_analysis_response(
         "beats": beats_info,
         "plan": validated,
         "studio": studio,
+        "shot_selection": shot_selection or {"enabled": False},
     })
     return payload
 
@@ -401,9 +443,13 @@ async def _analyze_inputs(
     behind_text: str,
     enable_text_behind: bool,
     quality: str,
-) -> tuple[Path, float, int, Path | None, dict, dict, dict]:
+    smart_shot_selection: bool = True,
+) -> tuple[Path, float, int, Path | None, dict, dict, dict, dict]:
     clip_count = len([c for c in (clips or []) if c and c.filename]) or 1
-    source, duration = await build_source(video, clips, folder)
+    chosen_style = _resolve_requested_style(prompt, style, niche, preset)
+    source, duration, shot_selection = await build_source(
+        video, clips, folder, style=chosen_style, smart_shot_selection=smart_shot_selection
+    )
     audio_path = None
     if audio and audio.filename:
         audio_path = await save_upload(audio, folder, "audio")
@@ -414,7 +460,6 @@ async def _analyze_inputs(
         except Exception:
             beats_info = {"beats": [], "bass_hits": [], "bpm": None, "confidence": 0.0, "lead_ms": -35.0}
 
-    chosen_style = _resolve_requested_style(prompt, style, niche, preset)
     plan = build_plan(
         duration,
         prompt,
@@ -428,7 +473,13 @@ async def _analyze_inputs(
         safe_zone_preset, reframe, behind_text, enable_text_behind,
     )
     plan["quality"] = quality or "auto"
-    return source, duration, clip_count, audio_path, beats_info, plan, studio
+    plan["shot_selection"] = {
+        "enabled": bool(shot_selection.get("enabled")),
+        "style": shot_selection.get("style"),
+        "total": shot_selection.get("total"),
+        "shots": shot_selection.get("shots") or [],
+    }
+    return source, duration, clip_count, audio_path, beats_info, plan, studio, shot_selection
 
 
 @app.post("/api/analyze")
@@ -458,17 +509,19 @@ async def analyze(
     enable_bezier_ramp: bool = Form(False),
     fx_json: str = Form("{}"),
     per_clip_fx: str = Form(""),
+    smart_shot_selection: bool = Form(True),
 ):
     _cleanup_old_jobs()
     job_id = str(uuid.uuid4())[:12]
     folder = WORK / job_id
     folder.mkdir(parents=True, exist_ok=True)
     try:
-        source, duration, clip_count, audio_path, beats_info, plan, studio = await _analyze_inputs(
+        (source, duration, clip_count, audio_path, beats_info, plan, studio,
+         shot_selection) = await _analyze_inputs(
             video, clips, audio, folder, prompt, style, niche, preset,
             watermark_brand, watermark_style, camera_mode, cutout_mode,
             punch_intensity, safe_zone_preset, reframe, behind_text,
-            enable_text_behind, quality,
+            enable_text_behind, quality, smart_shot_selection,
         )
         plan = _apply_text_options(
             plan, video_text, text_template, text_placement,
@@ -479,7 +532,7 @@ async def analyze(
         plan = _apply_per_clip_fx(plan, per_clip_fx)
         return _build_analysis_response(
             job_id, folder, source, duration, clip_count, audio_path,
-            beats_info, plan, studio,
+            beats_info, plan, studio, shot_selection,
         )
     except MediaError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -523,6 +576,7 @@ async def render(
     enable_bezier_ramp: bool = Form(False),
     fx_json: str = Form("{}"),
     per_clip_fx: str = Form(""),
+    smart_shot_selection: bool = Form(True),
 ):
     _cleanup_old_jobs()
     folder = WORK / job_id if job_id else WORK / str(uuid.uuid4())[:12]
@@ -546,11 +600,12 @@ async def render(
             if not source.exists():
                 raise MediaError("The analysed source has expired. Analyse the clips again.")
         else:
-            source, duration, clip_count, audio_path, beats_info, base_plan, studio = await _analyze_inputs(
+            (source, duration, clip_count, audio_path, beats_info, base_plan,
+             studio, shot_selection) = await _analyze_inputs(
                 video, clips, audio, folder, prompt, style, niche, preset,
                 watermark_brand, watermark_style, camera_mode, cutout_mode,
                 punch_intensity, safe_zone_preset, reframe, behind_text,
-                enable_text_behind, quality,
+                enable_text_behind, quality, smart_shot_selection,
             )
 
         edit_plan = base_plan
@@ -729,6 +784,7 @@ async def edit(
     enable_bezier_ramp: bool = Form(False),
     fx_json: str = Form("{}"),
     per_clip_fx: str = Form(""),
+    smart_shot_selection: bool = Form(True),
 ):
     _cleanup_old_jobs()
     job_id = str(uuid.uuid4())[:12]

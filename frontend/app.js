@@ -43,7 +43,7 @@ $("punchIntensity").addEventListener("input", () => {
 document.querySelectorAll("#fxParticle, #fxTransition, #fxCorner, #fxTextStyle").forEach((el) =>
   el.addEventListener("change", () => { latestPlan = null; latestJobId = null; })
 );
-["nichePreset", "cutoutMode", "safeZone", "quality", "hardwareAccel", "reframe", "proxyPreview"].forEach((id) => {
+["nichePreset", "cutoutMode", "safeZone", "quality", "hardwareAccel", "reframe", "proxyPreview", "smartShots"].forEach((id) => {
   const el = $(id);
   if (el) el.addEventListener("change", () => { latestPlan = null; latestJobId = null; });
 });
@@ -154,6 +154,8 @@ function formData(reuseAnalysis = false) {
   data.append("quality", $("quality").value || "auto");
   data.append("hardware_accel", $("hardwareAccel").value === "true" ? "true" : "false");
   data.append("proxy", $("proxyPreview").checked ? "true" : "false");
+  const smartShots = $("smartShots");
+  data.append("smart_shot_selection", smartShots && !smartShots.checked ? "false" : "true");
   data.append("enable_text_behind", $("enableTextBehind").checked ? "true" : "false");
   data.append("behind_text", $("behindText").value || "UNSTOPPABLE");
 

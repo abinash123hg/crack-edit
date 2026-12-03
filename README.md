@@ -31,6 +31,28 @@ The browser UI requires multiple clips + music. The API also accepts a single so
 
 ---
 
+## Smart shot selection (v0.9.5)
+
+Every multi-clip analyse now looks inside each upload instead of keeping its
+opening seconds. `backend/core/visual_analysis.py` samples each clip and scores
+candidate windows on motion energy, sharpness, face presence and subject
+centrality, then blends them with style weights into one **interestingness**
+score:
+
+| Style | Motion | Sharpness | Face | Centrality |
+|---|---|---|---|---|
+| velocity_punch | 0.40 | 0.20 | 0.25 | 0.15 |
+| anime_amv | 0.38 | 0.24 | 0.23 | 0.15 |
+| cinematic_luxury | 0.15 | 0.40 | 0.30 | 0.15 |
+| saas_motion | 0.30 | 0.35 | 0.10 | 0.25 |
+| docu_storytelling | 0.10 | 0.25 | 0.45 | 0.20 |
+
+The best 1.2–2.8 s window per clip is cut frame-accurately and those windows
+are joined into the analysed source, so the plan and the render work on the
+strongest footage. `/api/analyze` and `/api/render` accept
+`smart_shot_selection=false` to keep the full clips, and the response exposes
+`shot_selection` (per-shot start/end/score) plus `source.shot_selection`.
+
 ## Implemented foundation (v0.8+)
 
 | Area | Status |

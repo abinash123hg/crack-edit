@@ -1,4 +1,4 @@
-# CRACK EDIT v0.9.2 — Capabilities & Limitations
+# CRACK EDIT v0.9.5 — Capabilities & Limitations
 
 This document describes the implementation that is currently connected to the active FastAPI and FFmpeg render path. It distinguishes working features from helper code or UI controls that are not yet wired into the export.
 
@@ -32,12 +32,23 @@ This document describes the implementation that is currently connected to the ac
 
 The current UI includes controls that can look more complete than the active renderer:
 
-- **Watermark brand and watermark style:** accepted and saved into the render plan, but the active render_video function does not draw this watermark.
-- **Camera rig mode selector:** accepted and saved into the render plan, but it does not select the separate camera-rig helper in the active render path. Prompt-selected motion effects are separate.
-- **Bezier Optical-Flow Speed Ramp checkbox:** its value is saved in the plan, but it does not activate the separate generate_bezier_speed_ramp_filter helper. The working speed-ramp path is the smoothstep keyframe pass triggered by the prompt.
-- **Master viral filtergraph helper:** build_master_viral_filtergraph is an additive helper and is not the function used by the active render_video route.
+- **Master viral filtergraph helper:** build_master_viral_filtergraph is an additive helper; the active `render_video` route builds its own single filtergraph (`_build_single_pass`) instead.
 
-Do not describe these controls/helpers as completed export features until the active render route calls them and tests verify the result.
+Watermark brand/style, the camera-rig mode and the Bezier speed ramp are wired
+into the active plan and render path (the finish stage and the single-pass
+graph). Limits of those effects are described under *Quality boundaries*.
+
+## Smart shot selection boundaries
+
+- Frames are sampled (14 per clip by default), not every frame; a very short
+  action beat between samples can be missed.
+- Face presence uses OpenCV Haar cascades: profiles, heavy occlusion and very
+  small faces are often undetected, in which case centrality falls back to a
+gradient-mass proxy.
+- The selected window replaces the clip in the joined source, so the edit is
+  built from 1.2–2.8 s per clip and is shorter than the raw upload total.
+- Without OpenCV, or if a clip will not decode, the full clip is kept with
+  `method="fallback"` instead of failing the analysis.
 
 ## Optional dependencies
 
