@@ -72,14 +72,14 @@ helpers use `[1:v]`). Because the labels are parameters, graphs chain together.
 
 | Module | Functions |
 | --- | --- |
-| `time_ops.py` | `time_reverse`, `freeze_frame`, `ping_pong`, `hold_keyframe`, `time_stretch` |
-| `transitions.py` | `whip_pan`, `jump_cut`, `flash_frame`, `j_cut`, `l_cut`, `zoom_punch`, `shake` |
+| `time_ops.py` | `time_reverse`, `freeze_frame`, `ping_pong`, `hold_keyframe`, `time_stretch`, `pixel_motion` |
+| `transitions.py` | `whip_pan`, `jump_cut`, `flash_frame`, `j_cut`, `l_cut`, `zoom_punch`, `shake`, `radial_wipe` |
 | `trap_edit.py` | `trap_edit` (hard slow on the beat, instant snap back) |
-| `vfx.py` | `glow`, `motion_blur`, `echo_trail`, `ripple`, `turbulent_displace`, `venetian_blinds`, `lens_flare`, `grain`, `scanlines`, `chromatic_aberration`, `vignette`, `split_screen`, `drop_shadow`, `find_edges` |
+| `vfx.py` | `glow`, `motion_blur`, `freeze_mb`, `echo_trail`, `ripple`, `turbulent_displace`, `venetian_blinds`, `lens_flare`, `grain`, `scanlines`, `chromatic_aberration`, `vignette`, `split_screen`, `drop_shadow`, `find_edges` |
 | `depth_fx.py` | `parallax_25d`, `dolly_zoom`, `rack_focus`, `depth_of_field`, `warp_stabilize` |
 | `text_fx.py` | `kinetic_text`, `scramble_text`, `text_on_circle`, `lower_third`, `caption_sync`, `per_char_reveal` |
 | `watermark_pro.py` | `corner_lock`, `sliding_watermark`, `pulsing_watermark`, `logo_reveal`, `logo_shine`, `brand_logo_png` |
-| `composite.py` | `chroma_key`, `luma_key`, `track_matte`, `blend_mode`, `adjustment_layer`, `content_aware_fill`, `mask_feather`, `mask_expansion` |
+| `composite.py` | `chroma_key`, `luma_key`, `luma_matte`, `track_matte`, `blend_mode`, `adjustment_layer`, `content_aware_fill` (delogo or OpenCV inpaint), `mask_feather`, `mask_expansion`, `build_inpaint_patch`, `expand_mask_png` |
 | `particles.py` | `rain`, `snow`, `sparks`, `dust_motes`, `confetti` (Pillow PNG sequences) |
 
 ### Enabling them from the editor / API
@@ -102,14 +102,49 @@ function names; values are `true` for defaults or a params object:
 effects, finite numbers). `/api/analyze`, `/api/render` and `/api/edit` all
 accept `fx_json`; the validated object lands in `plan["fx"]`.
 
+### Pre-generated assets (optional, faster renders)
+
+Particle sequences are drawn with Pillow on first use.  Pre-render them once
+and every later render reuses the frames instead of redrawing them:
+
+```powershell
+python generate_assets.py                          # 1080x1920 @ 30fps, 2s, all kinds
+python generate_assets.py --size 720x1280 --fps 24 --kinds rain,snow,logo
+python generate_assets.py --force                  # rebuild everything
+```
+
+Output goes to `assets/generated/` (git-ignored) with a `manifest.json` and a
+`meta.json` per sequence.  `backend.core.particles` checks that folder whenever
+`CRACK_EDIT_ASSETS` points at it (the default is `assets/generated`), and only
+reuses a sequence whose width, height, fps and frame count match the request.
+
 ### Render order
 
-`speed_ramp → camera_fx → time_ops/VFX/depth → grade → text → composite/particles/watermark`
+`speed_ramp → camera_fx → time_ops/VFX/depth → grade → composite → text → particles/watermark`
 
-Two dedicated passes implement this: a visual pass before the grade/text finish
-pass, and an overlay pass after it, so composites always sit above text. Each
-stage reports `performance.fx.visual` / `performance.fx.overlay` with the
-effects that ran and any that were skipped (and why).
+The finishing chain runs in **one ffmpeg command** (`_apply_master_finish`),
+so the look, composite, typography and watermark never go through three
+generations of compression. `performance.fx.visual`, `performance.fx.overlay`,
+`performance.fx.skipped` and `performance.fx.single_pass` report what ran.
+
+### Time-warp sync (music-led edits)
+
+- **Reverse**: the picture is reversed and the music is reversed with it, on the
+  exact same `0…duration` window (`atrim` before `areverse`), so the two stay
+  locked instead of running against each other. `audio_mode` accepts `reverse`
+  (default), `keep` or `mute`.
+- **Ping-pong**: both streams are mirrored and concatenated, so the loop length
+  doubles for picture and sound alike.
+- **Trap edit**: the render enables `fit=True`, which slows the beat window and
+  then speed-compensates the tail. The reel keeps its exact duration, the music
+  is untouched, and later cuts stay on the beat grid instead of drifting late.
+- **Freeze / hold**: the picture holds while the music keeps running, which is
+  the intended editorial effect; the tail is compensated so nothing is lost.
+- **Per-clip reverse**: `per_clip_fx=1:reverse,3:reverse` (or the editor field)
+  reverses individual clips inside the timeline without touching its duration.
+
+Measured by `tests/test_fx_wiring.py`: a click track at 0.2/0.6/1.4 s comes back
+at 1.8/1.4/0.6 s after a reversed render, and unchanged after a trap edit.
 
 ### Honest limits
 
