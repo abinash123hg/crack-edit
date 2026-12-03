@@ -41,6 +41,29 @@ class DepthFxTests(unittest.TestCase):
             extra_input_args=[["-loop", "1"], ["-loop", "1"]],
         )
 
+    def test_parallax_layers(self):
+        graph = depth_fx.parallax_25d(
+            {
+                "duration": 0.6,
+                "width": 256,
+                "height": 456,
+                "fps": 15,
+                "layers": [
+                    {"label": "1:v", "speed": 1.1},
+                    {"label": "2:v", "speed": 1.25},
+                ],
+            }
+        )
+        self.assertIn("p_layer0", graph)
+        self.assertIn("p_layer1", graph)
+        assert_graph_ok(
+            self, graph, self.tmp / "layers.mp4",
+            inputs=[self.bg, self.fg, self.fg],
+            extra_input_args=[["-loop", "1"], ["-loop", "1"], ["-loop", "1"]],
+        )
+        with self.assertRaises(FilterError):
+            depth_fx.parallax_25d({"duration": 1.0, "layers": []})
+
     def test_dolly_zoom(self):
         graph = depth_fx.dolly_zoom(
             {"duration": 0.6, "width": 256, "height": 456, "fps": 15}

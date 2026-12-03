@@ -45,7 +45,31 @@ def parallax_25d(params: Mapping[str, Any] | None = None) -> str:
     bg_zoom = f"1+{bg_speed - 1.0:.4f}*on/{frames}"
     # ``scale`` only exposes n/t/pos, not zoompan's output-frame counter ``on``.
     fg_zoom = f"min({fg_speed:.4f},1+{fg_speed - 1.0:.4f}*t/{duration:.3f})"
-    return graph(
+
+    # ``layers`` lets a caller stack any number of depth planes, each with its
+    # own speed; without it the classic background/foreground pair is used.
+    raw_layers = p.get("layers")
+    layers: list[dict[str, Any]] = []
+    if raw_layers is not None:
+        if not isinstance(raw_layers, (list, tuple)) or not raw_layers:
+            raise FilterError("parallax_25d layers must be a non-empty list.")
+        for index, item in enumerate(raw_layers[:4]):
+            if not isinstance(item, dict):
+                raise FilterError("parallax_25d layers must be objects.")
+            label = item.get("label") or item.get("input")
+            if not label:
+                raise FilterError("parallax_25d layer needs a label.")
+            layers.append(
+                {
+                    "label": str(label).strip("[]"),
+                    "speed": clamp(item.get("speed", 1.0 + 0.1 * (index + 1)),
+                                   1.0, 1.6, f"layers[{index}].speed"),
+                }
+            )
+    else:
+        layers = [{"label": fg_label, "speed": fg_speed}]
+
+    segments = [
         segment(
             bg_label,
             [
@@ -54,19 +78,32 @@ def parallax_25d(params: Mapping[str, Any] | None = None) -> str:
                 "setsar=1",
             ],
             "p_bg",
-        ),
-        segment(
-            fg_label,
-            [
-                "format=rgba",
-                f"scale=w='iw*({fg_zoom})':h=-1:eval=frame",
-                "setsar=1",
-            ],
-            "p_fg",
-        ),
-        f"[p_bg][p_fg]overlay=x='(W-w)/2':y='(H-h)/2':format=auto,"
-        f"format=yuv420p[{out_label}]",
-    )
+        )
+    ]
+    current = "p_bg"
+    for index, layer in enumerate(layers):
+        layer_zoom = (
+            f"min({layer['speed']:.4f},1+{layer['speed'] - 1.0:.4f}*t/{duration:.3f})"
+        )
+        segments.append(
+            segment(
+                layer["label"],
+                [
+                    "format=rgba",
+                    f"scale=w='iw*({layer_zoom})':h=-1:eval=frame",
+                    "setsar=1",
+                ],
+                f"p_layer{index}",
+            )
+        )
+        target = f"p_mix{index}"
+        segments.append(
+            f"[{current}][p_layer{index}]overlay=x='(W-w)/2':y='(H-h)/2':"
+            f"format=auto,format=yuv420p[{target}]"
+        )
+        current = target
+    segments.append(f"[{current}]format=yuv420p[{out_label}]")
+    return graph(*segments)
 
 
 def dolly_zoom(params: Mapping[str, Any] | None = None) -> str:
