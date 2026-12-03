@@ -57,6 +57,23 @@ class TimeOpsTests(unittest.TestCase):
         with self.assertRaises(FilterError):
             time_ops.hold_keyframe({"times": [], "duration": 0.6})
 
+    def test_pixel_motion(self):
+        graph = time_ops.pixel_motion({"target_fps": 24, "quality": "best"})
+        self.assertIn("minterpolate=fps=24", graph)
+        self.assertIn("vsbmc=1", graph)
+        assert_graph_ok(self, graph, self.tmp / "pixel.mp4", inputs=[self.clip])
+        with self.assertRaises(FilterError):
+            time_ops.pixel_motion({"quality": "cinema"})
+
+    def test_reverse_and_pingpong_pair_the_audio(self):
+        reverse = time_ops.time_reverse({"with_audio": True, "duration": 0.6})
+        self.assertIn("areverse", reverse)
+        self.assertIn("atrim=start=0:end=0.600", reverse)
+        self.assertIn("[aout]", reverse)
+        ping_pong = time_ops.ping_pong({"with_audio": True})
+        self.assertIn("asplit=2", ping_pong)
+        self.assertIn("concat=n=2:v=0:a=1", ping_pong)
+
     def test_time_stretch(self):
         graph = time_ops.time_stretch({"factor": 2.0})
         self.assertIn("setpts=(PTS-STARTPTS)/2.000000", graph)

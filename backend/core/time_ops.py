@@ -14,6 +14,7 @@ __all__ = [
     "freeze_frame",
     "hold_keyframe",
     "ping_pong",
+    "pixel_motion",
     "time_reverse",
     "time_stretch",
 ]
@@ -34,12 +35,20 @@ def time_reverse(params: Mapping[str, Any] | None = None) -> str:
     """
     p = coerce_params(params)
     in_label, out_label = _labels(p)
-    parts = [segment(in_label, ["reverse", "setpts=PTS-STARTPTS"], out_label)]
-    if bool(p.get("with_audio", False)):
+    # Trim both streams to the same window first: reversing a video frame range
+    # and its audio sample range must start from identical boundaries or the
+    # picture drifts against the music by up to a frame.
+    duration = p.get("duration")
+    trim = [f"trim=start=0:end={float(duration):.3f}"] if duration else []
+    parts = [
+        segment(in_label, [*trim, "setpts=PTS-STARTPTS", "reverse", "setpts=PTS-STARTPTS"], out_label)
+    ]
+    if bool(p.get("with_audio", p.get("audio", False))):
         in_audio = str(p.get("in_audio") or "0:a").strip("[]")
         out_audio = str(p.get("out_audio") or "aout").strip("[]")
+        a_trim = [f"atrim=start=0:end={float(duration):.3f}"] if duration else []
         parts.append(
-            segment(in_audio, ["areverse", "asetpts=PTS-STARTPTS"], out_audio)
+            segment(in_audio, [*a_trim, "asetpts=PTS-STARTPTS", "areverse", "asetpts=PTS-STARTPTS"], out_audio)
         )
     return graph(*parts)
 
@@ -87,11 +96,20 @@ def ping_pong(params: Mapping[str, Any] | None = None) -> str:
     reverse_chain = ["reverse"]
     if drop_last:
         reverse_chain = ["trim=start_frame=1", "setpts=PTS-STARTPTS", "reverse"]
-    return graph(
+    parts = [
         f"[{in_label}]split=2[pp_fwd][pp_rev]",
         segment("pp_rev", reverse_chain, "pp_back"),
         f"[pp_fwd][pp_back]concat=n=2:v=1:a=0,setsar=1[{out_label}]",
-    )
+    ]
+    if bool(p.get("with_audio", p.get("audio", False))):
+        in_audio = str(p.get("in_audio") or "0:a").strip("[]")
+        out_audio = str(p.get("out_audio") or "aout").strip("[]")
+        parts.extend([
+            f"[{in_audio}]asplit=2[pp_af][pp_ar]",
+            segment("pp_ar", ["areverse", "asetpts=PTS-STARTPTS"], "pp_aback"),
+            f"[pp_af][pp_aback]concat=n=2:v=0:a=1[{out_audio}]",
+        ])
+    return graph(*parts)
 
 
 def hold_keyframe(params: Mapping[str, Any] | None = None) -> str:
@@ -159,4 +177,28 @@ def time_stretch(params: Mapping[str, Any] | None = None) -> str:
     fps = p.get("fps")
     if fps:
         chain.append(f"fps={int(clamp(fps, 12, 120, 'fps'))}")
+    return segment(in_label, chain, out_label)
+
+
+def pixel_motion(params: Mapping[str, Any] | None = None) -> str:
+    """Optical-flow frame interpolation (AE: Pixel Motion).
+
+    Params: ``target_fps`` (12–120, default 60), ``quality`` (fast/balanced/
+    best).  ``best`` uses ``mci`` + ``aobmc`` + scene-change-aware masking.
+    """
+    p = coerce_params(params)
+    in_label, out_label = _labels(p)
+    target = int(clamp(p.get("target_fps", 60), 12, 120, "target_fps"))
+    quality = str(p.get("quality") or "balanced").lower()
+    if quality not in {"fast", "balanced", "best"}:
+        raise FilterError("pixel_motion quality must be fast, balanced or best.")
+    if quality == "best":
+        chain = [
+            f"minterpolate=fps={target}:mi_mode=mci:mc_mode=aobmc:vsbmc=1",
+            f"fps={target}",
+        ]
+    elif quality == "balanced":
+        chain = [f"minterpolate=fps={target}:mi_mode=mci", f"fps={target}"]
+    else:
+        chain = [f"minterpolate=fps={target}:mi_mode=blend", f"fps={target}"]
     return segment(in_label, chain, out_label)
