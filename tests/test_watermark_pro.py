@@ -33,6 +33,18 @@ class WatermarkProTests(unittest.TestCase):
         with self.assertRaises(FilterError):
             watermark_pro.corner_lock({"corner": "middle"})
 
+    def test_opacity_and_fade_params(self):
+        graph = watermark_pro.corner_lock(
+            {"corner": "tl", "opacity": 0.42, "fade": 0.4}
+        )
+        self.assertIn("colorchannelmixer=aa=0.42", graph)
+        self.assertIn("fade=t=in:st=0:d=0.40:alpha=1", graph)
+        slide = watermark_pro.sliding_watermark(
+            {"duration": 0.6, "opacity": 0.5, "fade": 0.2}
+        )
+        self.assertIn("colorchannelmixer=aa=0.50", slide)
+        self.assertIn("fade=t=in:st=0:d=0.20:alpha=1", slide)
+
     def test_sliding_watermark(self):
         graph = watermark_pro.sliding_watermark(
             {"duration": 0.6, "from": [10, 10], "to": [100, 300]}

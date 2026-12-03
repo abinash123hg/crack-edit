@@ -66,6 +66,16 @@ _CORNERS = {
 }
 
 
+def _logo_chain(p: Mapping[str, Any], *, default_opacity: float = 0.85) -> list[str]:
+    """Shared logo treatment: opacity and a fade-in (both optional)."""
+    opacity = clamp(p.get("opacity", default_opacity), 0.0, 1.0, "opacity")
+    fade = clamp(p.get("fade", 0.0), 0.0, 5.0, "fade")
+    chain = ["format=rgba", f"colorchannelmixer=aa={opacity:.2f}"]
+    if fade > 0:
+        chain.append(f"fade=t=in:st=0:d={fade:.2f}:alpha=1")
+    return chain
+
+
 def corner_lock(params: Mapping[str, Any] | None = None) -> str:
     """Static logo in a corner. Params: ``corner`` (tl/tr/bl/br), ``margin``
     (0–200), ``opacity`` (0–1), ``logo_label``, ``logo_width`` (0 = source)."""
@@ -83,7 +93,7 @@ def corner_lock(params: Mapping[str, Any] | None = None) -> str:
          "bl": f"{margin:.0f}", "br": f"W-w-{margin:.0f}"}[corner]
     y = {"tl": f"{margin:.0f}", "tr": f"{margin:.0f}",
          "bl": f"H-h-{margin:.0f}", "br": f"H-h-{margin:.0f}"}[corner]
-    logo_chain = ["format=rgba", f"colorchannelmixer=aa={opacity:.2f}"]
+    logo_chain = _logo_chain(p, default_opacity=opacity)
     if logo_width:
         logo_chain.insert(1, f"scale={logo_width}:-1")
     return graph(
@@ -111,15 +121,10 @@ def sliding_watermark(params: Mapping[str, Any] | None = None) -> str:
         raise FilterError("sliding_watermark from must be [x, y].")
     if not (isinstance(end, (list, tuple)) and len(end) == 2):
         raise FilterError("sliding_watermark to must be [x, y].")
-    opacity = clamp(p.get("opacity", 0.8), 0.0, 1.0, "opacity")
     x_expr = f"{float(start[0]):.1f}+({float(end[0]) - float(start[0]):.1f})*t/{duration:.3f}"
     y_expr = f"{float(start[1]):.1f}+({float(end[1]) - float(start[1]):.1f})*t/{duration:.3f}"
     return graph(
-        segment(
-            logo_label,
-            ["format=rgba", f"colorchannelmixer=aa={opacity:.2f}"],
-            "sw_logo",
-        ),
+        segment(logo_label, _logo_chain(p, default_opacity=0.8), "sw_logo"),
         segment(in_label, ["format=yuv420p"], "sw_base"),
         f"[sw_base][sw_logo]overlay=x='{x_expr}':y='{y_expr}':format=auto,"
         f"format=yuv420p[{out_label}]",
@@ -146,7 +151,7 @@ def pulsing_watermark(params: Mapping[str, Any] | None = None) -> str:
         segment(
             logo_label,
             [
-                "format=rgba",
+                *_logo_chain(p, default_opacity=0.85),
                 f"scale=w='iw*({scale_expr})':h=-1:eval=frame",
                 "setsar=1",
             ],
@@ -173,10 +178,10 @@ def logo_reveal(params: Mapping[str, Any] | None = None) -> str:
         raise FilterError("logo_reveal method must be wipe or stroke.")
     reveal = clamp(p.get("duration", 0.8), 0.1, 8.0, "duration")
     margin = clamp(p.get("margin", 40), 0.0, 200.0, "margin")
-    chain = ["format=rgba"]
+    chain = _logo_chain(p, default_opacity=0.9)
     if method == "stroke":
         chain = ["format=gray", "edgedetect=mode=wires:high=0.9:low=0.1",
-                 "format=rgba"]
+                 "format=rgba", f"colorchannelmixer=aa={clamp(p.get('opacity', 0.9), 0.0, 1.0, 'opacity'):.2f}"]
     x_expr = f"if(lt(t,{reveal:.3f}),-w+(w+{margin:.0f})*(t/{reveal:.3f}),{margin:.0f})"
     return graph(
         segment(logo_label, chain, "lr_logo"),
@@ -202,7 +207,7 @@ def logo_shine(params: Mapping[str, Any] | None = None) -> str:
     x1 = clamp(p.get("x1", 1400), -4000.0, 4000.0, "x1")
     x_expr = f"{x0:.0f}+({x1 - x0:.0f})*t/{duration:.3f}"
     return graph(
-        segment(shine_label, ["format=rgba", "colorchannelmixer=aa=0.55"], "ls_shine"),
+        segment(shine_label, _logo_chain(p, default_opacity=0.55), "ls_shine"),
         segment(in_label, ["format=yuv420p"], "ls_base"),
         f"[ls_base][ls_shine]overlay=x='{x_expr}':y=0:format=auto,"
         f"format=yuv420p[{out_label}]",
