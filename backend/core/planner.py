@@ -745,6 +745,17 @@ def validate_edit_plan(plan: dict[str, Any], source_duration: float) -> dict[str
             ):
                 raise MediaError("Timeline segment contains an unsupported effect.")
             entry["effects"] = list(dict.fromkeys(segment_effects))
+        segment_fx = item.get("fx")
+        if segment_fx is not None:
+            if not isinstance(segment_fx, dict):
+                raise MediaError("Segment fx must be an object.")
+            unknown = set(segment_fx) - {"reverse"}
+            if unknown:
+                raise MediaError(
+                    "Segment fx only supports reverse; use plan.fx for time warps."
+                )
+            if bool(segment_fx.get("reverse")):
+                entry["fx"] = {"reverse": True}
         segment_transition = item.get("transition")
         if segment_transition is not None:
             if (
