@@ -1,6 +1,7 @@
 """Tests for backend.core.transitions (real FFmpeg runs, tiny fixtures)."""
 from __future__ import annotations
 
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -43,6 +44,38 @@ class TransitionTests(unittest.TestCase):
         self.assertIn("color=c=white", graph)
         self.assertIn("concat=n=3", graph)
         assert_graph_ok(self, graph, self.tmp / "flash.mp4", inputs=[self.clip_a])
+
+    def test_radial_wipe(self):
+        graph = transitions.radial_wipe({"offset": 0.35, "duration": 0.25})
+        self.assertIn("xfade=transition=circleopen", graph)
+        assert_graph_ok(
+            self, graph, self.tmp / "radial.mp4", inputs=[self.clip_a, self.clip_b]
+        )
+        close = transitions.radial_wipe(
+            {"offset": 0.35, "duration": 0.25, "mode": "close"}
+        )
+        self.assertIn("circleclose", close)
+        with self.assertRaises(FilterError):
+            transitions.radial_wipe({"offset": 0.1, "duration": 0.25})
+
+    def test_flash_frame_with_image(self):
+        png = self.tmp / "flash.png"
+        subprocess.run(
+            ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+             "-f", "lavfi", "-i", "color=c=white:s=256x456:d=1",
+             "-frames:v", "1", str(png)],
+            check=True,
+        )
+        graph = transitions.flash_frame(
+            {"at_time": 0.3, "frames": 1, "fps": 15, "width": 256,
+             "height": 456, "image_label": "1:v"}
+        )
+        self.assertIn("[1:v]scale=256:456", graph)
+        assert_graph_ok(
+            self, graph, self.tmp / "flashimg.mp4",
+            inputs=[self.clip_a, png],
+            extra_input_args=[[], ["-loop", "1"]],
+        )
 
     def test_zoom_punch(self):
         graph = transitions.zoom_punch(

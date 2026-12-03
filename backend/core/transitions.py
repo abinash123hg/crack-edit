@@ -14,6 +14,7 @@ __all__ = [
     "j_cut",
     "jump_cut",
     "l_cut",
+    "radial_wipe",
     "shake",
     "whip_pan",
     "zoom_punch",
@@ -98,6 +99,18 @@ def flash_frame(params: Mapping[str, Any] | None = None) -> str:
     height = int(clamp(p.get("height", 1920), 16, 7680, "height"))
     color = str(p.get("color") or "white")
     flash_duration = frames / float(fps)
+    image_label = p.get("image_label") or p.get("img")
+    if image_label:
+        flash_source = (
+            f"[{str(image_label).strip('[]')}]scale={width}:{height}:"
+            "force_original_aspect_ratio=increase,"
+            f"crop={width}:{height},setsar=1,format=yuv420p[fl_flash]"
+        )
+    else:
+        flash_source = (
+            f"color=c={color}:s={width}x{height}:r={fps}:d={flash_duration:.4f},"
+            "format=yuv420p,setsar=1[fl_flash]"
+        )
     return graph(
         f"[{in_label}]split=2[fl_a][fl_b]",
         segment(
@@ -110,8 +123,7 @@ def flash_frame(params: Mapping[str, Any] | None = None) -> str:
             [f"trim=start={at_time:.3f}", "setpts=PTS-STARTPTS", "format=yuv420p"],
             "fl_tail",
         ),
-        f"color=c={color}:s={width}x{height}:r={fps}:d={flash_duration:.4f},"
-        f"format=yuv420p,setsar=1[fl_flash]",
+        flash_source,
         "[fl_head][fl_flash][fl_tail]concat=n=3:v=1:a=0,setsar=1["
         f"{out_label}]",
     )
@@ -166,6 +178,32 @@ def l_cut(params: Mapping[str, Any] | None = None) -> dict[str, Any]:
         "[la][lb]amix=inputs=2:duration=longest:dropout_transition=0[aout]",
     )
     return {"video": video, "audio": audio, "overlap": overlap}
+
+
+def radial_wipe(params: Mapping[str, Any] | None = None) -> str:
+    """Circulariris reveal between two clips (AE: Radial Wipe).
+
+    Params: ``mode`` (open/close), ``duration`` (0.05–1.5), ``offset``
+    (seconds where clip A ends, required), ``a_label``/``b_label``.
+    """
+    p = coerce_params(params)
+    out_label = str(p.get("out_label") or "vout").strip("[]")
+    a_label = str(p.get("a_label") or "0:v").strip("[]")
+    b_label = str(p.get("b_label") or "1:v").strip("[]")
+    mode = str(p.get("mode") or "open").lower()
+    if mode not in {"open", "close"}:
+        raise FilterError("radial_wipe mode must be open or close.")
+    duration = clamp(p.get("duration", 0.4), 0.05, 1.5, "duration")
+    offset = clamp(p.get("offset"), 0.0, 600.0, "offset")
+    if offset <= duration:
+        raise FilterError("radial_wipe offset must be greater than its duration.")
+    transition = "circleopen" if mode == "open" else "circleclose"
+    return graph(
+        segment(a_label, ["format=yuv420p", "setsar=1"], "rw_a"),
+        segment(b_label, ["format=yuv420p", "setsar=1"], "rw_b"),
+        f"[rw_a][rw_b]xfade=transition={transition}:duration={duration:.3f}:"
+        f"offset={offset:.3f},setsar=1[{out_label}]",
+    )
 
 
 def zoom_punch(params: Mapping[str, Any] | None = None) -> str:
