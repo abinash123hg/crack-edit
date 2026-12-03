@@ -6,6 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Sequence
 
+from . import composite, depth_fx, particles, text_fx, time_ops, trap_edit, vfx, watermark_pro
 from .media import MediaError, probe, require_binary, run
 from ..hardware_profile import detect_profile
 
@@ -432,6 +433,263 @@ def _apply_finish_pass(
     return info
 
 
+# ---------------------------------------------------------------------------
+# Effect-module pass (time ops, VFX, depth, text FX, composite, particles,
+# watermark).  Effects come from the validated ``plan["fx"]`` object.
+# ---------------------------------------------------------------------------
+
+_FX_BUILDERS = {
+    "time_reverse": time_ops.time_reverse,
+    "freeze_frame": time_ops.freeze_frame,
+    "ping_pong": time_ops.ping_pong,
+    "hold_keyframe": time_ops.hold_keyframe,
+    "time_stretch": time_ops.time_stretch,
+    "trap_edit": trap_edit.trap_edit,
+    "glow": vfx.glow,
+    "motion_blur": vfx.motion_blur,
+    "echo_trail": vfx.echo_trail,
+    "ripple": vfx.ripple,
+    "turbulent_displace": vfx.turbulent_displace,
+    "venetian_blinds": vfx.venetian_blinds,
+    "grain": vfx.grain,
+    "scanlines": vfx.scanlines,
+    "chromatic_aberration": vfx.chromatic_aberration,
+    "vignette": vfx.vignette,
+    "drop_shadow": vfx.drop_shadow,
+    "find_edges": vfx.find_edges,
+    "dolly_zoom": depth_fx.dolly_zoom,
+    "rack_focus": depth_fx.rack_focus,
+    "depth_of_field": depth_fx.depth_of_field,
+    "kinetic_text": text_fx.kinetic_text,
+    "text_on_circle": text_fx.text_on_circle,
+    "lower_third": text_fx.lower_third,
+    "caption_sync": text_fx.caption_sync,
+    "per_char_reveal": text_fx.per_char_reveal,
+    "adjustment_layer": composite.adjustment_layer,
+    "content_aware_fill": composite.content_aware_fill,
+    "mask_feather": composite.mask_feather,
+    "mask_expansion": composite.mask_expansion,
+}
+
+# Effects that need a second video stream (two clips, matte, blend).
+_FX_MULTI_INPUT = {
+    "whip_pan", "j_cut", "l_cut", "split_screen", "blend_mode",
+    "track_matte", "parallax_25d", "warp_stabilize", "chroma_key", "luma_key",
+}
+
+_FX_PARTICLE = {"rain", "snow", "sparks", "dust_motes", "confetti"}
+
+_FX_LOGO = {"corner_lock", "sliding_watermark", "pulsing_watermark", "logo_reveal", "logo_shine"}
+
+_FX_VISUAL_GROUP = (
+    "time_reverse", "freeze_frame", "ping_pong", "hold_keyframe", "time_stretch",
+    "trap_edit", "glow", "motion_blur", "echo_trail", "ripple",
+    "turbulent_displace", "venetian_blinds", "grain", "scanlines",
+    "chromatic_aberration", "vignette", "drop_shadow", "find_edges",
+    "dolly_zoom", "rack_focus", "depth_of_field", "kinetic_text",
+    "text_on_circle", "lower_third", "caption_sync", "per_char_reveal",
+)
+
+_FX_OVERLAY_GROUP = (
+    "adjustment_layer", "content_aware_fill", "mask_feather", "mask_expansion",
+    "rain", "snow", "sparks", "dust_motes", "confetti",
+    "corner_lock", "sliding_watermark", "pulsing_watermark", "logo_reveal",
+    "logo_shine",
+)
+
+
+def _safe_asset(value: Any, workdir: Path) -> Path | None:
+    """Only accept asset paths inside the job folder (no arbitrary reads)."""
+    if not value:
+        return None
+    try:
+        candidate = Path(str(value)).expanduser().resolve()
+    except (OSError, ValueError):
+        return None
+    try:
+        candidate.relative_to(Path(workdir).resolve())
+    except ValueError:
+        return None
+    return candidate if candidate.exists() else None
+
+
+def _fx_params(plan: dict[str, Any], params: Any) -> dict[str, Any]:
+    merged: dict[str, Any] = {} if params is True else dict(params or {})
+    text = str(plan.get("video_text") or plan.get("title") or "").strip()
+    if text:
+        merged.setdefault("text", text)
+    beats = plan.get("beat_times") or plan.get("beat_cuts") or []
+    if beats and not merged.get("beats"):
+        merged["beats"] = beats
+    return merged
+
+
+def _build_fx_graph(
+    plan: dict[str, Any],
+    group: Sequence[str],
+    *,
+    width: int,
+    height: int,
+    fps: int,
+    duration: float,
+    workdir: Path,
+) -> tuple[str, list[list[str]], list[str], list[dict[str, str]]]:
+    """Chain the requested effects of one stage into a single filter_complex."""
+    fx = plan.get("fx") or {}
+    if not isinstance(fx, dict):
+        return "", [], [], [{"fx": "settings are not an object"}]
+    names = [name for name in fx if name in group]
+    segments: list[str] = []
+    extra_inputs: list[list[str]] = []
+    applied: list[str] = []
+    skipped: list[dict[str, str]] = []
+    current = "0:v"
+
+    for index, name in enumerate(names):
+        params = _fx_params(plan, fx[name])
+        out_label = f"fx_stage_{index}"
+        params.setdefault("in_label", current)
+        params.setdefault("out_label", out_label)
+
+        if name in _FX_MULTI_INPUT:
+            skipped.append({name: "needs a second video stream"})
+            continue
+        if name == "time_reverse" and duration > 20.0:
+            skipped.append({name: "reverse is limited to 20s clips (RAM)"})
+            continue
+
+        try:
+            if name in _FX_PARTICLE:
+                params.setdefault("workdir", workdir)
+                params.setdefault("width", width)
+                params.setdefault("height", height)
+                params.setdefault("fps", min(30, fps))
+                params.setdefault("duration", duration)
+                params.setdefault("frames_label", str(1 + len(extra_inputs)))
+                spec = getattr(particles, name)(params)
+                segments.append(spec["graph"])
+                extra_inputs.append(
+                    ["-framerate", str(spec["fps"]), "-i",
+                     str(Path(spec["frames_dir"]) / "%04d.png")]
+                )
+            elif name in _FX_LOGO:
+                logo = _safe_asset(params.get("logo_path"), workdir)
+                if logo is None:
+                    brand = str(
+                        params.get("brand_text")
+                        or (plan.get("studio") or {}).get("watermark_brand")
+                        or plan.get("watermark_brand")
+                        or ""
+                    ).strip()
+                    if brand:
+                        try:
+                            logo = watermark_pro.brand_logo_png(brand, workdir)
+                        except Exception as exc:
+                            skipped.append({name: f"logo render failed: {exc}"})
+                            continue
+                if logo is None:
+                    skipped.append({name: "needs logo_path inside the job folder"})
+                    continue
+                params.setdefault("logo_label", str(1 + len(extra_inputs)))
+                if name == "logo_shine":
+                    shine = _safe_asset(params.get("shine_path", logo), workdir)
+                    if shine is None:
+                        skipped.append({name: "needs shine_path"})
+                        continue
+                    segments.append(
+                        watermark_pro.logo_shine(
+                            {**params, "shine_label": str(1 + len(extra_inputs))}
+                        )
+                    )
+                    extra_inputs.append(["-loop", "1", "-i", str(shine)])
+                else:
+                    segments.append(getattr(watermark_pro, name)(params))
+                extra_inputs.append(["-loop", "1", "-i", str(logo)])
+            elif name == "scramble_text":
+                params.setdefault("workdir", workdir)
+                params.setdefault("width", width)
+                params.setdefault("height", height)
+                params.setdefault("duration", min(4.0, duration))
+                params.setdefault("frames_label", str(1 + len(extra_inputs)))
+                spec = text_fx.scramble_text(params)
+                segments.append(spec["graph"])
+                extra_inputs.append(
+                    ["-framerate", str(spec["fps"]), "-i",
+                     str(Path(spec["frames_dir"]) / "%04d.png")]
+                )
+            else:
+                builder = _FX_BUILDERS.get(name)
+                if builder is None:
+                    skipped.append({name: "no render binding"})
+                    continue
+                for key in ("at_time", "transition_at"):
+                    if key in params and params[key] is None:
+                        params[key] = duration * 0.5
+                params.setdefault("duration", duration)
+                params.setdefault("width", width)
+                params.setdefault("height", height)
+                params.setdefault("fps", fps)
+                segments.append(builder(params))
+            applied.append(name)
+            current = str(params.get("out_label") or out_label)
+        except Exception as exc:  # one bad effect must not kill the export
+            skipped.append({name: str(exc)[:200]})
+
+    if not applied:
+        return "", extra_inputs, applied, skipped
+    segments.append(f"[{current}]format=yuv420p[vout]")
+    return ";".join(segments), extra_inputs, applied, skipped
+
+
+def _apply_fx_pass(
+    output: Path,
+    plan: dict[str, Any],
+    group: Sequence[str],
+    *,
+    width: int,
+    height: int,
+    duration: float,
+    fps: int,
+    preset: str,
+    crf: int,
+) -> dict[str, Any]:
+    """Render one effect stage; never fail the whole export."""
+    graph, extra_inputs, applied, skipped = _build_fx_graph(
+        plan, group,
+        width=width, height=height, fps=fps, duration=duration,
+        workdir=output.parent,
+    )
+    info: dict[str, Any] = {
+        "applied": False, "effects": applied, "skipped": skipped,
+    }
+    if not graph:
+        return info
+    temp = output.with_name(output.stem + ".fx.mp4")
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(output)]
+    for args in extra_inputs:
+        cmd.extend(args)
+    cmd.extend([
+        "-filter_complex", graph,
+        "-map", "[vout]", "-map", "0:a?",
+        "-t", f"{max(0.1, float(duration)):.3f}",
+        "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
+        "-pix_fmt", "yuv420p", "-c:a", "copy",
+        "-movflags", "+faststart", str(temp),
+    ])
+    try:
+        run(cmd, timeout=1800)
+        if temp.exists() and temp.stat().st_size > 0:
+            temp.replace(output)
+            info["applied"] = True
+        else:
+            info["error"] = "empty output"
+    except Exception as exc:
+        info["error"] = str(exc)[:300]
+    finally:
+        temp.unlink(missing_ok=True)
+    return info
+
+
 def render_video(
     video: Path,
     audio: Path | None,
@@ -806,6 +1064,16 @@ def render_video(
         except Exception as exc:
             speed_info = {"enabled": False, "error": str(exc)[:300]}
 
+    # Effect modules: time ops + VFX + depth run before the grade so the look
+    # pass grades the final pixels (speed → camera → vfx → depth → grade).
+    fx_visual = _apply_fx_pass(
+        output, plan, _FX_VISUAL_GROUP,
+        width=width, height=height, duration=float(duration), fps=fps,
+        preset=preset, crf=crf,
+    )
+    if fx_visual.get("applied"):
+        used = {"encoder": "libx264", "args": [], "hardware": False}
+
     # Grade (per niche) + text templates (safe zones / contrast / skin-tone)
     # applied as a finishing pass so text is rock-steady above camera motion.
     finish_info = _apply_finish_pass(
@@ -818,6 +1086,15 @@ def render_video(
         crf=crf,
     )
     if finish_info.get("applied"):
+        used = {"encoder": "libx264", "args": [], "hardware": False}
+
+    # Composite / particles / watermark go last so they stay above grade+text.
+    fx_overlay = _apply_fx_pass(
+        output, plan, _FX_OVERLAY_GROUP,
+        width=width, height=height, duration=float(duration), fps=fps,
+        preset=preset, crf=crf,
+    )
+    if fx_overlay.get("applied"):
         used = {"encoder": "libx264", "args": [], "hardware": False}
 
     info = probe(output)
@@ -838,6 +1115,7 @@ def render_video(
         "speed_ramp": speed_info,
         "camera_fx": camera_info,
         "finish": finish_info,
+        "fx": {"visual": fx_visual, "overlay": fx_overlay},
     }
 
 
