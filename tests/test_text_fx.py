@@ -31,6 +31,18 @@ class TextFxTests(unittest.TestCase):
         with self.assertRaises(FilterError):
             text_fx.kinetic_text({"text": "X", "style": "bounce"})
 
+    def test_font_path_param_is_honoured(self):
+        from backend.core.filter_utils import font_path
+
+        chosen = font_path()
+        if chosen == "Sans":
+            self.skipTest("no system font available for drawtext")
+        graph = text_fx.kinetic_text(
+            {"text": "FONT", "fontsize": 24, "font_path": chosen}
+        )
+        name = Path(chosen).name.replace("\\", "/")
+        self.assertIn(name, graph)
+
     def test_text_on_circle(self):
         graph = text_fx.text_on_circle(
             {"text": "CIRCLE", "radius": 90, "fontsize": 20}

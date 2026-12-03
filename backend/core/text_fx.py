@@ -42,7 +42,12 @@ def _labels(params: Mapping[str, Any]) -> tuple[str, str]:
 
 
 def _font(p: Mapping[str, Any]) -> str:
-    return ffmpeg_escape_path(str(p.get("font") or font_path()))
+    """Resolve ``font_path`` (preferred) or ``font``; fall back to a system font."""
+    chosen = p.get("font_path") or p.get("font") or font_path()
+    path = Path(str(chosen))
+    if str(chosen) not in {"Sans", "serif"} and path.exists():
+        return ffmpeg_escape_path(path)
+    return str(chosen)
 
 
 def _common(p: Mapping[str, Any], *, size: int, color: str) -> str:
