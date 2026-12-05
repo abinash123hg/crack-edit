@@ -65,7 +65,7 @@ strongest footage. `/api/analyze` and `/api/render` accept
 | **Speed-ramp presets** | Classic `1× → ~2.8–3× → 0.35–0.4× → 1×` + optical-flow / Bezier helper |
 | **Preview mode** | Fast lower-res test render path |
 | **Auto loudness** | Loudness normalisation target **−14 LUFS / −1.5 dBTP** |
-| **Style presets / Export profiles** | Structure ready for next integration pass |
+| **Style presets / Export profiles** | Complete - 50 CC presets + Enhance Suite |
 
 ---
 
