@@ -97,6 +97,147 @@ def resolve_style(prompt: str | None = None, style: str | None = None) -> str:
         return "cinematic_luxury"
     return "velocity_punch"
 
+# --- CC Preset keyword mapping ---
+CC_PRESET_KEYWORDS: dict[str, str] = {
+    "phonk": "obsidian_phonk",
+    "obsidian": "obsidian_phonk",
+    "cold steel": "cold_steel_4k",
+    "icy": "cold_steel_4k",
+    "void": "void_contrast",
+    "abyss": "abyss_cobalt",
+    "blood moon": "blood_moon",
+    "crimson night": "crimson_night",
+    "shadow chrome": "shadow_chrome",
+    "dark emerald": "dark_emerald_noir",
+    "valorant": "valorant_neon",
+    "4k crystal": "4k_crystal_sharp",
+    "hyper sat": "hyper_saturation",
+    "cyber glitch": "cyber_glitch_violet",
+    "esports": "esports_broadcast",
+    "warzone": "warzone_tactical",
+    "apex": "apex_vibrant",
+    "neon overdrive": "neon_overdrive",
+    "ultra hdr": "ultra_hdr_pop",
+    "clean montage": "clean_montage_pro",
+    "amv": "amv_dream_glow",
+    "anime": "amv_dream_glow",
+    "sakura": "sakura_warmth",
+    "emerald aura": "emerald_aura",
+    "velvet violet": "velvet_violet",
+    "manga ink": "manga_ink_contrast",
+    "shonen fire": "shonen_fire",
+    "icy katana": "icy_katana",
+    "sunset amv": "sunset_nostalgia_amv",
+    "cyber tokyo": "cyber_tokyo_night",
+    "pastel cloud": "pastel_cloud",
+    "teal and orange": "teal_and_orange_pro",
+    "clean luxury": "clean_luxury_reel",
+    "golden hour": "golden_hour_glow",
+    "moody travel": "moody_travel_vlog",
+    "arctic": "arctic_clean",
+    "warm coffee": "warm_coffee_aesthetic",
+    "sunset drive": "sunset_drive",
+    "editorial fashion": "editorial_fashion",
+    "tropical aqua": "tropical_aqua",
+    "soft portrait": "soft_portrait_skin",
+    "kodak gold": "kodak_gold_2383",
+    "kodak portra": "kodak_portra_400",
+    "cinestill": "cinestill_800t",
+    "fuji superia": "fuji_superia_400",
+    "vintage vhs": "vintage_vhs_90s",
+    "bleach bypass": "bleach_bypass_cinema",
+    "bw noir": "bw_noir_silver",
+    "bw soft": "bw_soft_documentary",
+    "sepia": "sepia_archive",
+    "retro 70s": "retro_70s_sunfade",
+}
+
+# --- CC Enhance Suite defaults per preset ---
+CC_ENHANCE_DEFAULTS: dict[str, list[str]] = {
+    # Dark, Moody & Phonk: deband + film grain + vignette for gradient smoothness
+    "obsidian_phonk": ["deband", "film_grain", "vignette"],
+    "midnight_teal": ["deband", "film_grain", "vignette"],
+    "abyss_cobalt": ["deband", "film_grain", "vignette"],
+    "blood_moon": ["deband", "film_grain"],
+    "shadow_chrome": ["film_grain"],
+    "dark_emerald_noir": ["deband", "film_grain", "vignette"],
+    "graphite_matte": ["vignette"],
+    "crimson_night": ["deband"],
+    "cold_steel_4k": ["4k_clarity_enhance"],
+    "void_contrast": ["deband", "film_grain"],
+    # Gaming, Fragmovie & High-Contrast 4K: 4k clarity + sharpening
+    "valorant_neon": ["4k_clarity_enhance"],
+    "4k_crystal_sharp": ["4k_clarity_enhance"],
+    "hyper_saturation": ["4k_clarity_enhance"],
+    "cyber_glitch_violet": ["4k_clarity_enhance"],
+    "esports_broadcast": ["4k_clarity_enhance"],
+    "warzone_tactical": ["deband", "4k_clarity_enhance"],
+    "apex_vibrant": ["4k_clarity_enhance"],
+    "neon_overdrive": ["4k_clarity_enhance"],
+    "ultra_hdr_pop": ["4k_clarity_enhance", "halation"],
+    "clean_montage_pro": ["4k_clarity_enhance"],
+    # Anime / AMV & Velocity Edges: deband + film grain + halation for crisp lines
+    "amv_dream_glow": ["deband", "film_grain", "halation"],
+    "sakura_warmth": ["film_grain"],
+    "emerald_aura": ["deband", "film_grain"],
+    "velvet_violet": ["halation", "film_grain"],
+    "manga_ink_contrast": ["deband"],
+    "shonen_fire": ["halation", "4k_clarity_enhance"],
+    "icy_katana": ["4k_clarity_enhance", "halation"],
+    "sunset_nostalgia_amv": ["film_grain"],
+    "cyber_tokyo_night": ["4k_clarity_enhance", "halation"],
+    "pastel_cloud": ["film_grain"],
+    # Cinematic Reels, Vlogs & Social Viral: vignette + clarity as needed
+    "teal_and_orange_pro": ["vignette"],
+    "clean_luxury_reel": ["4k_clarity_enhance"],
+    "golden_hour_glow": ["film_grain", "vignette"],
+    "moody_travel_vlog": ["film_grain", "vignette"],
+    "arctic_clean": ["4k_clarity_enhance"],
+    "warm_coffee_aesthetic": ["film_grain"],
+    "sunset_drive": ["halation", "vignette"],
+    "editorial_fashion": ["4k_clarity_enhance"],
+    "tropical_aqua": ["4k_clarity_enhance"],
+    "soft_portrait_skin": ["film_grain"],
+    # Film Emulation, Vintage & Retro: film grain + deband as needed
+    "kodak_gold_2383": ["film_grain"],
+    "kodak_portra_400": ["film_grain"],
+    "cinestill_800t": ["halation", "film_grain"],
+    "fuji_superia_400": ["film_grain"],
+    "vintage_vhs_90s": ["deband", "film_grain", "vignette"],
+    "bleach_bypass_cinema": ["deband"],
+    "bw_noir_silver": ["deband"],
+    "bw_soft_documentary": ["deband", "film_grain"],
+    "sepia_archive": ["film_grain", "vignette"],
+    "retro_70s_sunfade": ["film_grain", "vignette"],
+}
+
+
+def resolve_cc_preset(prompt: str | None = None, style: str | None = None, niche: str | None = None) -> tuple[str, dict[str, list[str]]]:
+    """Resolve a CC preset ID and automatic enhancer defaults from user input.
+
+    Returns ``(preset_id, enhancer_defaults)`` where ``enhancer_defaults``
+    is a list of enhancer names (e.g. ``["deband", "film_grain"]``) that should
+    be auto-enabled for the selected preset's category.
+    """
+    text = (prompt or "").lower() if prompt else ""
+    # Check for explicit style override
+    if style:
+        preset_id = style
+    elif niche:
+        preset_id = niche
+    else:
+        # Keyword search: longer/more specific keywords first
+        keywords_sorted = sorted(CC_PRESET_KEYWORDS.keys(), key=len, reverse=True)
+        for kw in keywords_sorted:
+            if kw in text:
+                preset_id = CC_PRESET_KEYWORDS[kw]
+                break
+        else:
+            preset_id = "obsidian_phonk"  # safe default
+    # Pull category-specific enhancer defaults
+    enhancer_defaults = CC_ENHANCE_DEFAULTS.get(preset_id, [])
+    return preset_id, enhancer_defaults
+
 
 def _dedupe_sorted(values: Sequence[float]) -> list[float]:
     out: list[float] = []

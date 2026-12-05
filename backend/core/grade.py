@@ -42,6 +42,145 @@ NICHE_LOOKS: dict[str, dict[str, str]] = {
     },
 }
 
+# --- 50 Most-Used CC Presets data-driven registry ---
+CC_PRESETS: dict[str, dict[str, Any]] = {
+    "obsidian_phonk": {"eq": "contrast=1.25:saturation=0.9:gamma=0.9", "colorbalance": "rs=0.03:gs=-0.02:bs=-0.03", "description": "Crushed blacks, cold steel highlights, deep micro-contrast"},
+    "midnight_teal": {"eq": "contrast=1.15:saturation=0.8:gamma=0.95", "colorbalance": "rs=-0.01:gs=0.02:bs=-0.01", "description": "Deep teal shadows, muted highlights, dark mood"},
+    "abyss_cobalt": {"eq": "contrast=1.3:saturation=0.7:gamma=0.85", "colorbalance": "rs=-0.02:gs=0.01:bs=0.03", "description": "Deep cobalt/navy shadows, crisp white peaks, low midtone saturation"},
+    "blood_moon": {"eq": "contrast=1.4:saturation=0.5:gamma=0.8", "colorbalance": "rs=0.05:gs=-0.01:bs=-0.04", "description": "Desaturated darks with deep crimson/red boost and hard contrast"},
+    "shadow_chrome": {"eq": "contrast=1.5:saturation=0.4:gamma=0.7", "colorbalance": "rs=0.01:gs=0.01:bs=0.01", "description": "Metallic silver-grey monochrome-leaning grade with sharp edge clarity"},
+    "dark_emerald_noir": {"eq": "contrast=1.2:saturation=0.6:gamma=0.8", "colorbalance": "rs=-0.02:gs=0.03:bs=-0.01", "description": "Moody forest-green shadows, desaturated skin/midtones, dark vignette"},
+    "graphite_matte": {"eq": "contrast=1.15:saturation=0.5:gamma=0.85", "colorbalance": "rs=0.0:gs=0.0:bs=0.0", "description": "Lifted charcoal blacks, flat cinematic highlights, cool grey cast"},
+    "crimson_night": {"eq": "contrast=1.35:saturation=0.6:gamma=0.75", "colorbalance": "rs=0.06:gs=-0.02:bs=-0.04", "description": "Deep black crush with warm red highlights and cold blue shadows"},
+    "cold_steel_4k": {"eq": "contrast=1.4:saturation=0.5:gamma=0.8", "colorbalance": "rs=-0.01:gs=0.02:bs=-0.01", "description": "High-clarity icy blue-grey grade built for car edits and phonk reels"},
+    "void_contrast": {"eq": "contrast=1.6:saturation=0.3:gamma=0.5", "colorbalance": "rs=0.0:gs=0.0:bs=0.0", "description": "Extreme S-curve contrast, deep blacks, isolated bright highlights"},
+    }
+# --- end CC PRESETS registry ---
+
+    "vintage_vhs_90s": {"eq": "contrast=1.0:saturation=0.5:gamma=0.85", "colorbalance": "rs=0.02:gs=-0.03:bs=0.01", "description": "Lifted faded blacks, warm amber cast, soft analog roll-off"},
+    "bleach_bypass_cinema": {"eq": "contrast=1.5:saturation=0.2:gamma=0.5", "colorbalance": "rs=0.0:gs=0.0:bs=0.0", "description": "Desaturated, gritty high-contrast silver-retention cinema look"},
+    "bw_noir_silver": {"eq": "", "colorbalance": "rs=0.0:gs=0.0:bs=0.0", "description": "High-contrast classic black-and-white with deep blacks and silver highlights"},
+    "bw_soft_documentary": {"eq": "", "colorbalance": "rs=0.0:gs=0.0:bs=0.0", "description": "Smooth tonal range monochrome with lifted film shadows"},
+    "sepia_archive": {"eq": "contrast=1.0:saturation=0.5:gamma=0.9", "colorbalance": "rs=0.05:gs=-0.03:bs=0.0", "description": "Warm antique bronze/sepia tint with soft faded edges"},
+    "retro_70s_sunfade": {"eq": "contrast=1.1:saturation=0.4:gamma=0.8", "colorbalance": "rs=0.04:gs=-0.04:bs=-0.02", "description": "Warm yellow-orange highlights, faded teal shadows, low contrast"},
+    "obsidian_phonk": {"eq": "contrast=1.25:saturation=0.9:gamma=0.9", "colorbalance": "rs=0.03:gs=-0.02:bs=-0.03", "description": "Crushed blacks, cold steel highlights, deep micro-contrast"},
+    "midnight_teal": {"eq": "contrast=1.15:saturation=0.8:gamma=0.95", "colorbalance": "rs=-0.01:gs=0.02:bs=-0.01", "description": "Deep teal shadows, muted highlights, dark mood"},
+    "abyss_cobalt": {"eq": "contrast=1.3:saturation=0.7:gamma=0.85", "colorbalance": "rs=-0.02:gs=0.01:bs=0.03", "description": "Deep cobalt/navy shadows, crisp white peaks, low midtone saturation"},
+    "blood_moon": {"eq": "contrast=1.4:saturation=0.5:gamma=0.8", "colorbalance": "rs=0.05:gs=-0.01:bs=-0.04", "description": "Desaturated darks with deep crimson/red boost and hard contrast"},
+
+def _clamp_intensity(intensity: float | None = None) -> float:
+    if intensity is None or intensity == 1.0:
+        return 1.0
+    try:
+        val = float(intensity)
+    except (TypeError, ValueError):
+        val = 1.0
+    return max(0.0, min(1.0, val))
+
+def _base_cc_filter(preset_id: str, intensity: float) -> str:
+    preset = CC_PRESETS.get(preset_id, CC_PRESETS["obsidian_phonk"])
+    intensity = _clamp_intensity(intensity)
+    parts: list[str] = []
+    eq_str = preset.get("eq", "")
+    if eq_str:
+        eq_parts = []
+        for token in eq_str.split(":"):
+            if "=" in token:
+                key, val = token.split("=", 1)
+                try:
+                    num = float(val) * intensity
+                    eq_parts.append(f"{key}={num}")
+                except ValueError:
+                    eq_parts.append(token)
+            else:
+                eq_parts.append(token)
+        parts.append(f"eq={':'.join(eq_parts)}")
+    cb_str = preset.get("colorbalance", "")
+    if cb_str:
+        cb_parts = []
+        for token in cb_str.split(":"):
+            if "=" in token:
+                key, val = token.split("=", 1)
+                try:
+                    num = float(val) * intensity
+                    cb_parts.append(f"{key}={num}")
+                except ValueError:
+                    cb_parts.append(token)
+            else:
+                cb_parts.append(token)
+        parts.append(f"colorbalance={':'.join(cb_parts)}")
+    return ",".join(parts)
+
+def _4k_clarity_enhance(intensity: float) -> str:
+    k = _clamp_intensity(intensity)
+    return (
+        f"unsharp_mask=5:5:{2 * k + 0.5}:{2 * k + 0.5}"
+        f",unsharp_mask=5:5:{4 * k + 1.0}:{4 * k + 1.0}"
+    )
+
+def _highlight_halation(intensity: float) -> str:
+    k = _clamp_intensity(intensity)
+    return (
+        f"colorchannelmixer=1.3:{0.7*k}:{0.5*k}:0:0.3:{0.4*k}:0.3*k:0:0.3:{0.4*k}:0.3*k:0,"
+        f"gblur=sigma={4 * k},"
+        f"blend= mode=screen"
+    )
+
+def _denoise_smooth(intensity: float) -> str:
+    k = _clamp_intensity(intensity)
+    return f"hqdn3d={3 * k + 1}:{3 * k + 1}:{6 * k + 3}:{6 * k + 3}"
+
+def _deband_clean() -> str:
+    return "deband"
+
+def _film_grain(intensity: float) -> str:
+    k = _clamp_intensity(intensity)
+    return f"noise=alls={10 * k}:allf=t"
+
+def _cinematic_vignette(intensity: float) -> str:
+    k = _clamp_intensity(intensity)
+    return f"vignette=D={0.5 * k}:I={0.8 * k}"
+
+def build_cc_grade_filter(
+    preset_id: str = "obsidian_phonk",
+    intensity: float = 1.0,
+    *,
+    enable_4k_clarity: bool = False,
+    enable_halation: bool = False,
+    enable_denoise: bool = True,
+    enable_deband: bool = False,
+    enable_film_grain: bool = False,
+    enable_vignette: bool = False,
+) -> str:
+    intensity = _clamp_intensity(intensity)
+    filter_parts: list[str] = []
+
+    if enable_denoise:
+        filter_parts.append(_denoise_smooth(intensity))
+
+    base = _base_cc_filter(preset_id, intensity)
+    if base:
+        filter_parts.append(base)
+
+    if enable_4k_clarity:
+        filter_parts.append(_4k_clarity_enhance(intensity))
+
+    if enable_halation:
+        filter_parts.append(_highlight_halation(intensity))
+
+    if enable_deband:
+        filter_parts.append(_deband_clean())
+
+    if enable_film_grain:
+        filter_parts.append(_film_grain(intensity))
+
+    if enable_vignette:
+        filter_parts.append(_cinematic_vignette(intensity))
+
+    return ",".join(filter_parts)
+
+def _has_cube_lut(lut_path: str) -> bool:
+
 
 def _has_cube_lut(lut_path: str) -> bool:
     """Check if a .cube LUT file exists."""
@@ -183,10 +322,10 @@ def list_niche_looks() -> list[dict[str, str]]:
 
 __all__ = [
     "NICHE_LOOKS",
-    "build_grade_filter",
-    "apply_niche_look",
-    "get_niche_look_params",
-    "list_niche_looks",
-    "_has_cube_lut",
-    "_cube_to_ffmpeg_eq",
+    "CC_PRESETS",
+    "build_cc_grade_filter",
+    "apply_cc_grade",
+    "get_cc_preset_params",
+    "list_cc_presets",
+    "_clamp_intensity",
 ]

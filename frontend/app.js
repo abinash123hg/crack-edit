@@ -48,6 +48,21 @@ document.querySelectorAll("#fxParticle, #fxTransition, #fxCorner, #fxTextStyle")
   if (el) el.addEventListener("change", () => { latestPlan = null; latestJobId = null; });
 });
 
+// CC Preset + Enhance Suite UI
+["ccPreset", "ccIntensity"].forEach((id) => {
+  const el = $(id);
+  if (el) el.addEventListener("change", () => { latestPlan = null; latestJobId = null; });
+});
+["enhance4k", "enhanceHalation", "enhanceDenoise", "enhanceDeband", "enhanceGrain", "enhanceVignette"].forEach((id) => {
+  const el = $(id);
+  if (el) el.addEventListener("change", () => { latestPlan = null; latestJobId = null; });
+});
+
+// Sync intensity output value
+$(ccIntensity).addEventListener("input", () => {
+  $(ccIntensityValue).textContent = Number($(ccIntensity).value);
+});
+
 function fxPayload() {
   const fx = {};
   if ($("fxReverse").checked) fx.time_reverse = {};
