@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from .media import MediaError, probe, require_binary, run
+from .optical_flow import build_flow_speed_chain
 
 
 def _smooth_speed(keyframes: list[dict[str, float]], position: float) -> float:
@@ -146,6 +147,20 @@ def _speed_time_expression(
     return expression, cumulative
 
 
+def _source_fps(info: dict[str, Any], fallback: int) -> int:
+    """Best-effort source frame rate from a ``probe()`` result."""
+    video = next(
+        (s for s in (info.get("streams") or []) if s.get("codec_type") == "video"), {}
+    )
+    rate = str(video.get("avg_frame_rate") or "")
+    numerator, _, denominator = rate.partition("/")
+    try:
+        value = float(numerator) / float(denominator or 1)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return max(12, int(fallback))
+    return max(12, min(120, int(round(value)) or int(fallback)))
+
+
 def apply_speed_ramp(
     video_path: Path,
     ramp: dict[str, Any],
@@ -154,22 +169,57 @@ def apply_speed_ramp(
     easing: str = "smoothstep",
     enable_optical_flow: bool = True,
     motion_blur: bool = True,
+    optical_flow_quality: str = "auto",
+    shutter_angle: float = 180.0,
+    directional_blur: bool = False,
+    source_fps: int | None = None,
 ) -> dict[str, Any]:
-    """Apply a smooth keyframe-driven variable-speed curve."""
+    """Apply a smooth keyframe-driven variable-speed curve.
+
+    The chain is built by :func:`backend.core.optical_flow.build_flow_speed_chain`,
+    which interpolates **before** retiming (see that module's docstring) and uses
+    a shutter-accurate blur instead of a fixed two-frame ghost mix.
+
+    New parameters:
+
+    ``optical_flow_quality``
+        ``auto`` (profile-driven), ``off``, ``fast`` (blend), ``balanced``
+        (motion compensated), ``best`` (bidirectional + variable block size) or
+        ``rife`` (reserved; the inline ramp always stays in FFmpeg).
+    ``shutter_angle``
+        Exposure window in degrees; 180 is the film-standard half-frame.
+    ``source_fps``
+        Overrides the frame rate probed from the file (used by the single-pass
+        renderer, which already knows it).
+    """
     if not ramp or not ramp.get("enabled"):
         return {"enabled": False}
     info = probe(video_path)
     duration = float(info["duration"])
     fps = int(profile["fps"])
+    fps_in = int(source_fps or _source_fps(info, fps))
     expression, warped_duration = _speed_time_expression(ramp["keyframes"], duration, style=easing)
     duration_scale = duration / warped_duration
-    filter_parts: list[str] = [f"setpts='{expression}*{duration_scale:.12f}/TB'"]
-    if enable_optical_flow:
-        filter_parts.append("minterpolate=fps=30:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1")
-    if motion_blur:
-        filter_parts.append("tmix=frames=2:weights='1 0.35'")
 
-    filter_graph = ",".join(filter_parts) + f",fps={fps}"
+    quality = optical_flow_quality
+    if not enable_optical_flow:
+        quality = "off"
+    elif str(quality).lower() in {"auto", ""}:
+        from .optical_flow import plan_optical_flow
+
+        quality = plan_optical_flow(profile, "auto", keyframes=ramp["keyframes"])["quality"]
+
+    filter_graph, flow_info = build_flow_speed_chain(
+        expression=expression,
+        duration_scale=duration_scale,
+        source_fps=fps_in,
+        output_fps=fps,
+        quality=quality,
+        keyframes=ramp["keyframes"],
+        motion_blur=motion_blur,
+        shutter_angle=shutter_angle,
+        directional=directional_blur,
+    )
 
     require_binary("ffmpeg")
     temp = video_path.with_name(video_path.stem + ".speed-tmp.mp4")
@@ -194,8 +244,14 @@ def apply_speed_ramp(
         "easing": easing,
         "curve_samples_per_keyframe_interval": 8,
         "duration_preserved": True,
-        "optical_flow": enable_optical_flow,
+        "optical_flow": bool(flow_info.get("engine") not in (None, "none")),
+        "optical_flow_quality": flow_info.get("quality"),
+        "optical_flow_factor": flow_info.get("factor"),
+        "optical_flow_order": flow_info.get("order"),
         "motion_blur": motion_blur,
+        "motion_blur_info": flow_info.get("motion_blur"),
+        "source_fps": fps_in,
+        "filter": filter_graph,
     }
 
 

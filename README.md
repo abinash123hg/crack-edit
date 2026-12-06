@@ -175,8 +175,50 @@ which is what keeps the music locked to the picture.
 Measured by `tests/test_fx_wiring.py`: a click track at 0.2/0.6/1.4 s comes back
 at 1.8/1.4/0.6 s after a reversed render, and unchanged after a trap edit.
 
+### Tier-1 quality upgrades
+
+**Optical flow speed ramps** - `backend/core/optical_flow.py`
+
+The ramp interpolates *before* it retimes. `build_flow_speed_chain()` reads the
+slowest keyframe, interpolates to `source_fps x N` (N = frames the dip needs,
+capped at 4), applies the `setpts` curve, integrates the shutter blur, then
+returns to the output rate. Interpolating after `setpts` (the old order) only
+ever saw duplicate frames, so slow motion stayed stepped.
+
+`plan["optical_flow_quality"]` accepts `auto`, `off`, `fast` (blend),
+`balanced` (mci), `best` (aobmc + bidir + vsbmc + scene-cut detection) and
+`rife`. `auto` resolves per profile: Student/Ultra Low-RAM stay at `off`.
+RIFE is optional and never downloaded: set `CRACK_EDIT_RIFE` to a
+`rife-ncnn-vulkan` binary and `CRACK_EDIT_RIFE_MODEL` to its model folder.
+
+**Shutter-angle motion blur** - `backend/core/motion_blur.py`
+
+A 180 degree shutter is half a frame of exposure, so the blur integrates
+sub-frame samples with fractional coverage weights instead of mixing two whole
+frames 1:0.35 (a ~900 degree exposure that ghosted). `plan["shutter_angle"]`
+(1-360) is validated by the planner. `mode="directional"` uses `dblur` for a
+true directional smear. Where sub-frame sampling is unavailable the fallback
+still averages whole frames, but a shutter shorter than one frame interval
+then over-blurs (documented in LIMITATIONS.md).
+
+**Colour grading** - `backend/core/grade.py`
+
+High-contrast presets now get a master tone curve (real toe/shoulder instead of
+linear `eq` gain) and an opponent-colour split tone (`colorcontrast`). Optional
+secondary correction (`cc.secondary`: `skin`, `sky`, `foliage`, `neon` via
+`selectivecolor`) and a real `.cube` LUT (`cc.lut_path` -> `lut3d`, applied
+before the numeric grade) are carried through plan validation. Each pass is
+skipped cleanly when the local FFmpeg lacks that filter.
+
 ### Honest limits
 
+- Optical flow cannot invent occluded detail: fast crossings, hands over a
+  face and hard cuts produce warping. `best` uses scene-cut detection to
+  duplicate frames at cuts instead of smearing them.
+- RIFE is not bundled. Without the binary, `quality="rife"` falls back to
+  `minterpolate` and the render reports `rife_error`.
+- `minterpolate` is the most expensive filter here (roughly 10-25x the cost of
+  `blend`). Student mode keeps it off unless the plan explicitly asks for it.
 - Time-warp effects (`reverse`, `freeze`, `trap`, `ping_pong`) re-time video
   only; the mixed audio track is not time-warped. Output is trimmed back to the
   plan duration, so `trap_edit` shifts later frames instead of extending the reel.
@@ -267,8 +309,8 @@ Analysis jobs are temporary (cleaned after ~30 min; work dir keeps ≤ 10 jobs).
 
 ## Important implementation notes
 
-- Active renderer: `backend/core/render.py:render_video` (FFmpeg + libx264, CPU).
-- Active speed-ramp path: `backend/core/speed_ramp.py:apply_speed_ramp` (smoothstep keyframes). The Bezier / optical-flow helper is additive and not the default path.
+- Active renderer: `backend/core/render.py:render_video` (FFmpeg + libx264/hardware H.264, CPU filters).
+- Active speed-ramp path: `backend/core/speed_ramp.py:apply_speed_ramp`, which delegates its chain to `backend/core/optical_flow.py:build_flow_speed_chain` (interpolate -> retime -> shutter blur -> output fps). `smoothstep`/`bezier`/`damped` keyframe easing is unchanged.
 - UI currently exposes watermark / brand / style, camera-mode and “Bezier Optical-Flow Speed Ramp” controls. Some of these are recorded in the plan but **not yet fully applied** in the active render path — do not rely on them for final export until wired through.
 - MediaPipe masking + Faster-Whisper need `requirements-pro.txt`.
 - Text-behind-subject is approximate person segmentation, not hair-perfect roto or object tracking.

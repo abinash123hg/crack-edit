@@ -63,7 +63,10 @@ These optional packages can increase installation size, memory use and processin
 
 - Beat detection is based on audio energy changes. It can miss beats, identify non-beat transients, or estimate an incorrect BPM.
 - Beat-snapped clip boundaries trim down; they do not create a frame-accurate music edit or analyse the visual content of each shot.
-- Smoothstep speed changes are rendered by FFmpeg. This is not native After Effects keyframe data, and the active pass does not use optical-flow interpolation.
+- Speed ramps are FFmpeg `setpts` curves, not After Effects keyframe data. Optical flow is now available (`optical_flow_quality` = `fast`/`balanced`/`best`) and runs before the retime, but `minterpolate` is not Twixtor: fast crossings, occlusion and hands over a face warp, and it costs roughly 10-25x a plain ramp. Student/Ultra Low-RAM profiles default to `off`.
+- RIFE is supported but never bundled. Without `CRACK_EDIT_RIFE`/`CRACK_EDIT_RIFE_MODEL`, `quality="rife"` silently falls back to `minterpolate` (`rife_error` in the render report).
+- Motion blur is a shutter-angle integral over sub-frame samples at 4x by default. With whole-frame samples only (no `minterpolate`), a shutter shorter than one frame interval over-blurs rather than producing a physically correct partial exposure.
+- Grading tone curves are master-only. There is no per-channel curve editor, no 3D LUT generation, no colour-managed pipeline (Rec.709 only) and secondary correction is limited to four families (`skin`, `sky`, `foliage`, `neon`). A supplied `.cube` is applied at full strength only.
 - MediaPipe Selfie Segmentation is a person-mask approximation. Hair, motion blur, occlusion, multiple people and fast movement can produce mask artifacts.
 - Typography called “3D” uses layered 2D FFmpeg drawing; it is not Cinema 4D, a 3D camera, or true geometry extrusion.
 - FFmpeg overlays and transitions are preset/filter-based. They do not reproduce paid After Effects plugins such as Saber, Deep Glow, Trapcode or Twitch.
@@ -75,7 +78,7 @@ These optional packages can increase installation size, memory use and processin
 - Ultra Low-RAM: 480×854, 24 FPS, x264 ultrafast, one thread.
 - Student: 720×1280, 24 FPS, x264 ultrafast, up to two threads.
 - High-Power: 1080×1920, 30 FPS, x264 fast.
-- The application is CPU-rendered. It does not currently select NVENC, AMF or Quick Sync in the active renderer.
+- Filters are CPU-rendered. The final encode tries `h264_nvenc`/`h264_qsv`/`h264_amf`/`h264_videotoolbox` first and falls back to libx264; intermediate passes are always libx264.
 - There is no guaranteed two-minute export time. Masking, captions, speed ramps, text overlays, multiple encoding passes, input codec and CPU performance all affect duration.
 - On a 3 GB RAM machine, use Ultra Low-RAM mode, keep other applications closed, and expect longer processing.
 

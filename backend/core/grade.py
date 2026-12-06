@@ -619,6 +619,101 @@ def _vignette_filter(amount: float) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Tone shaping, split toning, LUTs and secondary correction
+# ---------------------------------------------------------------------------
+
+def _filter_available(name: str) -> bool:
+    """Cached FFmpeg filter probe (delegated to :mod:`optical_flow`)."""
+    try:
+        from .optical_flow import ffmpeg_has_filter
+
+        return ffmpeg_has_filter(name)
+    except Exception:  # pragma: no cover - defensive
+        return False
+
+
+def _tone_curve_filter(amount: float) -> str:
+    """Film-style S-curve: hold the toe down, roll the shoulder off.
+
+    ``eq=contrast`` is a linear gain around mid-grey, which clips both ends.
+    A master curve moves the quarter tones instead, so shadows keep detail and
+    highlights stop at the shoulder - the single biggest "graded" vs "filtered"
+    difference in a look.
+    """
+    a = max(0.0, min(1.0, float(amount)))
+    if a <= 0.0:
+        return ""
+    toe = 0.05 + 0.11 * a
+    shoulder = 0.04 + 0.10 * a
+    points = (
+        f"0/0 0.25/{_fmt(0.25 - toe)} 0.5/0.5 "
+        f"0.75/{_fmt(0.75 + shoulder)} 1/1"
+    )
+    return f"curves=master='{points}'"
+
+
+def _split_tone_filter(cb: Mapping[str, Any], amount: float) -> str:
+    """Separate shadow and highlight colour (the classic teal/orange split).
+
+    ``colorbalance`` only shifts channels; ``colorcontrast`` pushes the opponent
+    pairs apart (red-cyan, green-magenta, blue-yellow) while preserving
+    lightness, which reads as true split toning instead of a flat colour cast.
+    """
+    if amount <= 0.0 or not cb or not _filter_available("colorcontrast"):
+        return ""
+
+    def shift(highlight: str, shadow: str) -> float:
+        return float(cb.get(highlight, 0.0)) - float(cb.get(shadow, 0.0))
+
+    rc = max(-0.6, min(0.6, shift("rh", "rs") * 2.2 * amount))
+    gm = max(-0.6, min(0.6, shift("gh", "gm") * 2.2 * amount))
+    by = max(-0.6, min(0.6, shift("bh", "bs") * 2.2 * amount))
+    if max(abs(rc), abs(gm), abs(by)) < 0.03:
+        return ""
+    return (
+        f"colorcontrast=rc={rc:.3f}:gm={gm:.3f}:by={by:.3f}:pl=0.35"
+    )
+
+
+def _lut3d_filter(lut_path: Any) -> str:
+    """Use a real .cube LUT when the caller supplies an existing file."""
+    if not lut_path:
+        return ""
+    path = Path(str(lut_path))
+    if not path.exists() or not _filter_available("lut3d"):
+        return ""
+    safe = str(path).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+    return f"lut3d=file='{safe}'"
+
+
+#: Secondary corrections: CMYK pushes applied to one colour family only.
+#: Values are ``cyan magenta yellow black`` adjustments in relative mode.
+_SECONDARY_MODES: dict[str, str] = {
+    "skin": "reds=0.05 -0.03 0.02 0:yellows=0.03 -0.02 0.02 0",
+    "sky": "blues=0.01 0.02 0.07 0.01:cyans=0 0.02 0.04 0",
+    "foliage": "greens=0.03 0 -0.03 0:yellows=0.02 0 -0.02 0",
+    "neon": "magentas=0 0.04 0 0:cyans=0.05 0 0 0",
+}
+
+
+def _secondary_filter(mode: Any) -> str:
+    """Secondary colour correction for one colour family.
+
+    ``mode`` is ``skin``, ``sky``, ``foliage`` or ``neon``. Unlike a global
+    saturation change this leaves every other hue untouched, so skin can be
+    calmed without flattening a sunset and a sky can be deepened without
+    shifting skin.
+    """
+    key = str(mode or "").strip().lower()
+    if not key or key in {"none", "off"} or not _filter_available("selectivecolor"):
+        return ""
+    body = _SECONDARY_MODES.get(key)
+    if not body:
+        return ""
+    return f"selectivecolor=correction_method=relative:{body}"
+
+
+# ---------------------------------------------------------------------------
 # Public builders
 # ---------------------------------------------------------------------------
 
@@ -632,6 +727,10 @@ def build_cc_grade_filter(
     enable_deband: Any = False,
     enable_film_grain: Any = False,
     enable_vignette: Any = False,
+    enable_tone_curve: Any = "auto",
+    enable_split_tone: Any = "auto",
+    secondary: Any = None,
+    lut_path: Any = None,
 ) -> str:
     """Return one FFmpeg filter chain for a CC preset plus Enhance Suite parts.
 
@@ -639,6 +738,21 @@ def build_cc_grade_filter(
     enhancer accepts ``True``/``False`` or a ``0.0 .. 1.0`` amount; ``True``
     uses the enhancer's default strength. A graph is only as long as the parts
     that were actually enabled, so ``""`` means "no processing".
+
+    Tone controls (documented because they change the look):
+
+    ``enable_tone_curve``
+        ``"auto"`` (default) derives an S-curve strength from the preset's own
+        contrast, so low-contrast presets stay flat and punchy ones get real
+        toe/shoulder shaping. ``True``/``False`` or ``0.0 .. 1.0`` override it.
+    ``enable_split_tone``
+        ``"auto"`` extracts an opponent-colour split from the preset's
+        ``colorbalance`` data. ``False`` disables the extra pass.
+    ``secondary``
+        ``skin``/``sky``/``foliage``/``neon`` runs a selective-colour pass for
+        that one hue family (secondary colour correction).
+    ``lut_path``
+        Optional ``.cube`` file applied with ``lut3d`` before the numeric grade.
     """
     k = _clamp_intensity(intensity)
     chain: list[str] = []
@@ -650,13 +764,40 @@ def build_cc_grade_filter(
     vignette = _enhancer_amount(enable_vignette, ENHANCERS["cinematic_vignette"]["default"])
     deband = _enhancer_amount(enable_deband, ENHANCERS["deband_clean"]["default"]) > 0.0
 
+    look = get_cc_preset(preset_id)
+    eq_src: Mapping[str, Any] = look.get("eq") or {}
+    cb_src: Mapping[str, Any] = look.get("cb") or {}
+    effective_contrast = _blend(float(eq_src.get("contrast", 1.0)), 1.0, k)
+    if str(enable_tone_curve).lower() == "auto":
+        curve = max(0.0, min(0.9, (effective_contrast - 1.12) * 1.6))
+    else:
+        curve = _enhancer_amount(enable_tone_curve, 0.5)
+    if str(enable_split_tone).lower() == "auto":
+        split = k
+    else:
+        split = _enhancer_amount(enable_split_tone, 0.5)
+
     # Denoise first so later sharpening does not amplify compression noise.
     if denoise:
         chain.append(_denoise_filter(denoise))
 
+    lut = _lut3d_filter(lut_path)
+    if lut:
+        chain.append(lut)
+
     base = _base_cc_filter(preset_id, k)
     if base:
         chain.append(base)
+
+    tone = _tone_curve_filter(curve)
+    if tone:
+        chain.append(tone)
+    tone_split = _split_tone_filter(cb_src, split)
+    if tone_split:
+        chain.append(tone_split)
+    secondary_filter = _secondary_filter(secondary)
+    if secondary_filter:
+        chain.append(secondary_filter)
 
     if deband:
         chain.append(_deband_filter())
@@ -679,6 +820,8 @@ def apply_cc_grade(
     intensity: float = 1.0,
     *,
     enhancers: Iterable[str] | None = None,
+    secondary: Any = None,
+    lut_path: Any = None,
     **enhancer_amounts: Any,
 ) -> dict[str, Any]:
     """Render ``input_video`` through a CC preset + enhancers with FFmpeg."""
@@ -705,7 +848,9 @@ def apply_cc_grade(
         elif key in ENHANCERS:
             flags[f"enable_{key}"] = value
 
-    graph = build_cc_grade_filter(preset_id, intensity, **flags)
+    graph = build_cc_grade_filter(
+        preset_id, intensity, secondary=secondary, lut_path=lut_path, **flags
+    )
     if not graph:
         raise MediaError("Nothing to grade: intensity is 0 and no enhancers are on.")
 

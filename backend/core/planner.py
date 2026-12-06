@@ -894,7 +894,7 @@ def _clean_cc_block(value: Any) -> dict[str, Any] | None:
         return None
 
     auto = value.get("auto_enhancers")
-    return {
+    block: dict[str, Any] = {
         "preset": preset_id,
         "intensity": round(intensity, 3),
         "enhancers": enhancers,
@@ -902,6 +902,16 @@ def _clean_cc_block(value: Any) -> dict[str, Any] | None:
         "auto_enhancers": [str(item) for item in auto if isinstance(item, str)]
         if isinstance(auto, list) else [],
     }
+    # Secondary colour correction (one hue family only) and an external .cube
+    # LUT. The LUT is restricted to a .cube suffix: the renderer only ever reads
+    # this file, so it must not be able to point at arbitrary paths by accident.
+    secondary = str(value.get("secondary") or "").strip().lower()
+    if secondary in {"skin", "sky", "foliage", "neon"}:
+        block["secondary"] = secondary
+    lut_path = str(value.get("lut_path") or "").strip()
+    if lut_path.lower().endswith(".cube"):
+        block["lut_path"] = lut_path
+    return block
 
 
 def validate_edit_plan(plan: dict[str, Any], source_duration: float) -> dict[str, Any]:
@@ -987,7 +997,36 @@ def validate_edit_plan(plan: dict[str, Any], source_duration: float) -> dict[str
         else:
             speed_ramp = {"enabled": False, "keyframes": []}
 
+    # Tier-1 quality controls for the speed ramp (optical flow engine and the
+    # shutter used by the motion-blur stage). Validated here so a typo fails with
+    # a clear message instead of silently rendering an expensive chain.
+    raw_quality = plan.get("optical_flow_quality", plan.get("speed_ramp_quality"))
+    clean_quality: str | None = None
+    if raw_quality is not None:
+        quality = str(raw_quality).strip().lower()
+        if quality not in {"auto", "off", "fast", "balanced", "best", "rife"}:
+            raise MediaError(
+                "optical_flow_quality must be auto, off, fast, balanced, best or rife."
+            )
+        clean_quality = quality
+    clean_shutter: float | None = None
+    if plan.get("shutter_angle") is not None:
+        try:
+            shutter = float(plan["shutter_angle"])
+        except (TypeError, ValueError) as exc:
+            raise MediaError("shutter_angle must be a number.") from exc
+        if not math.isfinite(shutter) or not (1.0 <= shutter <= 360.0):
+            raise MediaError("shutter_angle must be between 1 and 360 degrees.")
+        clean_shutter = round(shutter, 1)
+
     clean = dict(plan)
+    if clean_quality:
+        clean["optical_flow_quality"] = clean_quality
+    else:
+        clean.pop("optical_flow_quality", None)
+        clean.pop("speed_ramp_quality", None)
+    if clean_shutter is not None:
+        clean["shutter_angle"] = clean_shutter
     clean["speed_ramp"] = speed_ramp
     clean["duration"] = round(duration, 3)
     clean["transition"] = transition

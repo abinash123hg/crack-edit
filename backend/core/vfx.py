@@ -16,6 +16,7 @@ from .filter_utils import (
     graph,
     segment,
 )
+from .motion_blur import build_motion_blur, shutter_weights
 
 __all__ = [
     "chromatic_aberration",
@@ -52,11 +53,14 @@ def glow(params: Mapping[str, Any] | None = None) -> str:
     in_label, out_label = _labels(p)
     intensity = clamp(p.get("intensity", 0.5), 0.0, 1.0, "intensity")
     sigma = clamp(p.get("sigma", 10), 2.0, 40.0, "sigma")
+    # Blend in planar RGB (gbrp): the blend filter converts to yuv420p by
+    # default, and screening the U/V planes pushes chroma to its maximum,
+    # which washes green footage magenta.
     return graph(
-        f"[{in_label}]split=2[gl_base][gl_hi]",
+        f"[{in_label}]format=gbrp,split=2[gl_base][gl_hi]",
         segment(
             "gl_hi",
-            [f"gblur=sigma={sigma:.2f}:steps=3", "format=yuv420p"],
+            [f"gblur=sigma={sigma:.2f}:steps=3", "format=gbrp"],
             "gl_blur",
         ),
         f"[gl_base][gl_blur]blend=all_mode=screen:all_opacity={intensity:.3f},"
@@ -65,23 +69,42 @@ def glow(params: Mapping[str, Any] | None = None) -> str:
 
 
 def motion_blur(params: Mapping[str, Any] | None = None) -> str:
-    """Shutter-angle motion smear using frame mixing (180° ≈ film).
+    """Shutter-angle and/or directional motion blur.
 
-    Params: ``shutter_angle`` (20–360) or explicit ``frames`` (2–8).
+    Params: ``shutter_angle`` (1–360, default 180 = film), ``mode``
+    (``shutter``/``directional``/``combined``), ``angle`` (0–360 deg, implies
+    directional), ``radius`` (px), ``supersample`` (1–4 temporal samples per
+    frame), ``quality`` (``fast`` blends sub-frames, ``balanced`` motion
+    compensates them) and the legacy ``frames`` (2–8) override.
+
+    The heavy lifting lives in :mod:`backend.core.motion_blur`: a real shutter
+    integrates a *fraction* of a frame, which requires sub-frame samples. This
+    function stays a thin, label-aware wrapper so existing plans keep working.
     """
     p = coerce_params(params)
     in_label, out_label = _labels(p)
-    if p.get("frames") is not None:
+    mode = p.get("mode")
+    if p.get("frames") is not None and not mode:
+        # Legacy explicit frame count: keep the smear, but average the frames
+        # instead of the old 1:0.35 ghost mix.
         frames = int(clamp(p.get("frames"), 2, 8, "frames"))
-    else:
-        angle = clamp(p.get("shutter_angle", 180), 20.0, 360.0, "shutter_angle")
-        frames = int(max(2, min(8, round(angle / 45.0) + 1)))
-    weights = " ".join("1" for _ in range(frames))
-    return segment(
-        in_label,
-        [f"tmix=frames={frames}:weights='{weights}'", "format=yuv420p"],
-        out_label,
+        chain = f"tmix=frames={frames}:weights='{shutter_weights(frames)}'"
+        return segment(in_label, [chain, "format=yuv420p"], out_label)
+    chain, _info = build_motion_blur(
+        fps=int(clamp(p.get("fps", 30), 12, 120, "fps")),
+        shutter_angle=clamp(p.get("shutter_angle", 180), 1.0, 360.0, "shutter_angle"),
+        directional=bool(p.get("directional", False)),
+        angle=p.get("angle"),
+        radius=p.get("radius"),
+        # 4x is the minimum that can represent a 180 degree shutter: at 2x the
+        # exposure equals exactly one sample period and produces no smear.
+        supersample=int(clamp(p.get("supersample", 4), 1, 4, "supersample")),
+        quality=str(p.get("quality") or "fast"),
+        mode=mode,
     )
+    if not chain:
+        return segment(in_label, ["null"], out_label)
+    return segment(in_label, [chain, "format=yuv420p"], out_label)
 
 
 def echo_trail(params: Mapping[str, Any] | None = None) -> str:
@@ -131,11 +154,12 @@ def freeze_mb(params: Mapping[str, Any] | None = None) -> str:
         geometry = f"crop=iw:ih-{amount}:0:{amount},pad=iw:ih+{amount}:0:0:black@0"
     else:
         geometry = f"crop=iw:ih-{amount}:0:0,pad=iw:ih+{amount}:0:{amount}:black@0"
+    # Planar RGB blend, same chroma reason as glow().
     return graph(
-        f"[{in_label}]split=2[mb_base][mb_smear]",
+        f"[{in_label}]format=gbrp,split=2[mb_base][mb_smear]",
         segment(
             "mb_smear",
-            [geometry, f"gblur=sigma={sigma:.2f}:steps=2", "format=yuv420p"],
+            [geometry, f"gblur=sigma={sigma:.2f}:steps=2", "format=gbrp"],
             "mb_shifted",
         ),
         f"[mb_base][mb_shifted]blend=all_mode=screen:all_opacity={opacity:.3f},"

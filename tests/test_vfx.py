@@ -1,6 +1,7 @@
 """Tests for backend.core.vfx (real FFmpeg runs, tiny fixtures)."""
 from __future__ import annotations
 
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,10 +28,44 @@ class VfxTests(unittest.TestCase):
         self.assertIn("blend=all_mode=screen:all_opacity=0.600", graph)
         assert_graph_ok(self, graph, self.tmp / "glow.mp4", inputs=[self.clip])
 
+    def test_glow_preserves_hue(self):
+        """Regression: screening yuv420p chroma turned green footage magenta."""
+        from PIL import Image
+        from _fx import make_clip
+
+        green = make_clip(self.tmp / "green.mp4", color="green")
+        graph = vfx.glow({"intensity": 0.6, "sigma": 8})
+        frame = self.tmp / "glow-green.png"
+        cmd = [
+            "ffmpeg", "-y", "-v", "error", "-i", str(green),
+            "-filter_complex", graph, "-map", "[vout]",
+            "-frames:v", "1", str(frame),
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-800:])
+        pixels = Image.open(frame).convert("RGB").resize((32, 32)).getdata()
+        red = sum(p[0] for p in pixels) / len(pixels)
+        green_mean = sum(p[1] for p in pixels) / len(pixels)
+        blue = sum(p[2] for p in pixels) / len(pixels)
+        self.assertGreater(green_mean, red + 20, (red, green_mean, blue))
+        self.assertGreater(green_mean, blue + 20, (red, green_mean, blue))
+
     def test_motion_blur(self):
+        # A 180 degree shutter is half a frame of exposure. At 4x sub-frame
+        # sampling that is an even mix of two samples, not the old 1:0.35 ghost
+        # over five whole frames (which was a ~900 degree shutter).
         graph = vfx.motion_blur({"shutter_angle": 180})
-        self.assertIn("tmix=frames=5", graph)
+        self.assertIn("minterpolate=fps=120", graph)
+        self.assertIn("tmix=frames=2", graph)
+        self.assertIn("0.5000 0.5000", graph)
         assert_graph_ok(self, graph, self.tmp / "blur.mp4", inputs=[self.clip])
+
+    def test_motion_blur_directional_and_legacy(self):
+        directional = vfx.motion_blur({"mode": "directional", "angle": 20, "radius": 12})
+        self.assertIn("dblur=", directional)
+        legacy = vfx.motion_blur({"frames": 3})
+        self.assertIn("tmix=frames=3", legacy)
+        self.assertIn("0.3333", legacy)
 
     def test_echo_trail(self):
         graph = vfx.echo_trail({"fade": 0.6, "frames": 3})

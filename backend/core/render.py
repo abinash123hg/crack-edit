@@ -151,6 +151,23 @@ except ImportError:
     check_text_layout = None  # type: ignore
 
 
+def _probe_fps(path: Path | str, fallback: int) -> int:
+    """Source frame rate from the first video stream (``fallback`` on error)."""
+    try:
+        info = probe(Path(path))
+    except Exception:
+        return max(12, int(fallback))
+    video = next(
+        (s for s in (info.get("streams") or []) if s.get("codec_type") == "video"), {}
+    )
+    numerator, _, denominator = str(video.get("avg_frame_rate") or "").partition("/")
+    try:
+        value = float(numerator) / float(denominator or 1)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return max(12, int(fallback))
+    return max(12, min(120, int(round(value)) or int(fallback)))
+
+
 def _seg_duration(seg: dict[str, Any]) -> float:
     """Segment length from duration, or end-start when the validator stripped it."""
     try:
@@ -394,6 +411,8 @@ def _grade_filter_for_plan(plan: dict[str, Any]) -> str:
             enable_deband=enhancers.get("deband_clean", 0.0),
             enable_film_grain=enhancers.get("film_grain", 0.0),
             enable_vignette=enhancers.get("cinematic_vignette", 0.0),
+            secondary=cc.get("secondary"),
+            lut_path=cc.get("lut_path"),
         )
     if build_grade_filter is None:
         return ""
@@ -979,6 +998,8 @@ def _build_single_pass(
     enable_dolly: bool,
     audio_present: bool,
     workdir: Path,
+    source_fps: int = 0,
+    profile: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Fold speed → camera → vfx → depth → grade → comp → text → wm into the
     same filtergraph as the timeline, so the whole export is one ffmpeg run."""
@@ -990,6 +1011,7 @@ def _build_single_pass(
     ramp = _build_speed_ramp(plan, per_segment_ramps, duration)
     if ramp:
         try:
+            from .optical_flow import build_flow_speed_chain, plan_optical_flow
             from .speed_ramp import _speed_time_expression
 
             easing = str(plan.get("speed_ramp_easing") or "smoothstep").lower()
@@ -999,11 +1021,27 @@ def _build_single_pass(
                 ramp["keyframes"], duration, style=easing
             )
             scale = duration / warped if warped > 0 else 1.0
-            chain = (
-                f"setpts='{expression}*{scale:.12f}/TB',"
-                "minterpolate=fps=30:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1,"
-                "tmix=frames=2:weights='1 0.35',"
-                f"fps={fps}"
+            requested = str(
+                plan.get("optical_flow_quality")
+                or plan.get("speed_ramp_quality")
+                or "auto"
+            )
+            decision = plan_optical_flow(
+                profile, requested, keyframes=ramp["keyframes"]
+            )
+            try:
+                shutter = float(plan.get("shutter_angle") or 180.0)
+            except (TypeError, ValueError):
+                shutter = 180.0
+            chain, flow_info = build_flow_speed_chain(
+                expression=expression,
+                duration_scale=scale,
+                source_fps=int(source_fps or fps),
+                output_fps=fps,
+                quality=decision["quality"],
+                keyframes=ramp["keyframes"],
+                motion_blur=True,
+                shutter_angle=shutter,
             )
             parts.append(f"[{current}]{chain}[vspeed]")
             current = "vspeed"
@@ -1013,8 +1051,14 @@ def _build_single_pass(
                 "keyframes": ramp["keyframes"],
                 "easing": easing,
                 "duration_preserved": True,
-                "optical_flow": True,
+                "optical_flow": bool(flow_info.get("engine") not in (None, "none")),
+                "optical_flow_quality": flow_info.get("quality"),
+                "optical_flow_factor": flow_info.get("factor"),
+                "optical_flow_order": flow_info.get("order"),
                 "motion_blur": True,
+                "motion_blur_info": flow_info.get("motion_blur"),
+                "source_fps": int(source_fps or fps),
+                "decision": decision,
                 "single_pass": True,
             }
         except Exception as exc:
@@ -1128,6 +1172,7 @@ def render_video(
     if output_fps:
         fps = max(12, min(120, int(output_fps)))
     render_profile = {**profile, "width": width, "height": height, "fps": fps}
+    source_fps = _probe_fps(video, fps)
 
     segments = plan.get("segments") or []
     if not segments:
@@ -1386,6 +1431,8 @@ def render_video(
         enable_dolly=enable_dolly,
         audio_present=audio_present,
         workdir=output.parent,
+        source_fps=source_fps,
+        profile=render_profile,
     )
 
     # Try a hardware encoder first (when enabled), then always fall back to
@@ -1517,6 +1564,12 @@ def render_video(
                     "crf": crf,
                 },
                 easing=easing,
+                optical_flow_quality=str(
+                    plan.get("optical_flow_quality")
+                    or plan.get("speed_ramp_quality")
+                    or "auto"
+                ),
+                source_fps=source_fps,
             )
             if speed_info.get("enabled"):
                 used = {"encoder": "libx264", "args": [], "hardware": False}
