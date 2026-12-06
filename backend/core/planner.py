@@ -643,6 +643,10 @@ def build_plan(
     retention_path: str | Path | None = None,
     grid: Sequence[float] | None = None,
     drop_time: float | None = None,
+    drop2_time: float | None = None,
+    sync_text_to_beats: bool = False,
+    beat_times: Sequence[float] | None = None,
+    logo_intro: bool = False,
 ) -> dict[str, Any]:
     """Build a validated-ready edit plan with retention enforcement."""
     duration = max(0.1, min(float(duration), 60.0))
@@ -694,27 +698,30 @@ def build_plan(
     # snapping inside _split_long_shots.
     cut_grid_base = list(beat_cuts)
     # ---- Drop-aware pipeline (optional, only when drop_time is given) ----
-    if drop_time is not None and "drop" in text:
-        pre_drop_cuts = [c for c in cut_grid_base if c < drop_time]
-        post_drop_cuts = [c for c in cut_grid_base if c >= drop_time]
-        if drop_time in cut_grid_base:
-            idx = cut_grid_base.index(drop_time)
-            pre_drop = cut_grid_base[:idx]
-            post_drop_raw = cut_grid_base[idx:]
-        else:
-            pre_drop = [c for c in cut_grid_base if c < drop_time]
-            post_drop_raw = [c for c in cut_grid_base if c >= drop_time]
+    if drop_time is not None:
+        drop_time = float(drop_time)
+        pre_drop = [c for c in cut_grid_base if c < drop_time]
+        post_drop_raw = [c for c in cut_grid_base if c >= drop_time]
+        # 2-frame double cut at the drop.
+        fps = 30.0
+        double_cuts = [round(drop_time, 3), round(drop_time + 2.0 / fps, 3)]
         post_stride = 1
         post_drop = post_drop_raw[::post_stride]
         pre_drop_final = list(pre_drop)
-        if len(pre_drop) >= 2 and pre_drop[-1] < drop_time - 0.3:
-            hold1 = round(min(drop_time - 0.8, pre_drop[-1] * 0.66), 3) if pre_drop else None
-            hold2 = round(min(drop_time - 0.3, pre_drop[-1] * 0.33), 3) if len(pre_drop) > 1 else None
-            if hold1 and hold1 not in pre_drop_final:
-                pre_drop_final.insert(-1, hold1)
-            if hold2 and hold2 not in pre_drop_final:
-                pre_drop_final.insert(-1, hold2)
-        cut_grid = pre_drop_final + post_drop
+        if len(pre_drop) >= 2 and (not pre_drop or pre_drop[-1] < drop_time - 0.3):
+            hold1 = round(min(drop_time - 0.8, (pre_drop[-1] if pre_drop else drop_time * 0.5) * 0.66), 3)
+            hold2 = round(min(drop_time - 0.3, (pre_drop[-1] if pre_drop else drop_time * 0.5) * 0.33), 3) if len(pre_drop) > 1 else None
+            if hold1 not in pre_drop_final and 0.0 < hold1 < drop_time:
+                pre_drop_final.append(hold1)
+            if hold2 is not None and hold2 not in pre_drop_final and 0.0 < hold2 < drop_time:
+                pre_drop_final.append(hold2)
+        pre_drop_final = sorted(set(pre_drop_final))
+        cut_grid = _dedupe_sorted(pre_drop_final + double_cuts + post_drop)
+        # Second drop handling.
+        if drop2_time is not None:
+            drop2_time = float(drop2_time)
+            extra = [round(drop2_time, 3), round(drop2_time + 2.0 / fps, 3)]
+            cut_grid = _dedupe_sorted(cut_grid + extra)
     else:
         cut_grid = list(cut_grid_base)
 
@@ -824,6 +831,11 @@ def build_plan(
     if duration >= 0.8 and "impact_flash" not in effects:
         effects.append("impact_flash")
 
+    if drop_time is not None:
+        for fx in ("flash_frame", "zoom_punch", "shake"):
+            if fx not in effects:
+                effects.append(fx)
+
     retention = build_retention_plan(
         segments, beats, bass_hits, duration, niche, grid=grid_points or None
     )
@@ -851,6 +863,10 @@ def build_plan(
         "longest_shot": retention["longest_shot"],
         "retention": retention,
         "drop_time": drop_time,
+        "drop2_time": drop2_time,
+        "sync_text_to_beats": bool(sync_text_to_beats),
+        "beat_times": [round(float(v), 3) for v in (beat_times or beats or [])][:200],
+        "logo_intro": bool(logo_intro),
         "notes": [
             "Beat markers are estimates from audio energy.",
             "Only one camera/zoom style is applied.",

@@ -11,7 +11,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from .core.audio import analyze_beats
+from .core.audio import analyze_beats, detect_drops, detect_onsets_energy_delta
 from .core.grade import (
     CC_PRESETS,
     ENHANCERS,
@@ -473,6 +473,9 @@ def _build_analysis_response(
         "analysis_path": str(_analysis_file(folder)),
         "plan": validated,
         "beats": beats_info,
+        "drop_time": beats_info.get("drop_time"),
+        "drop2_time": beats_info.get("drop2_time"),
+        "onsets": beats_info.get("onsets") or [],
         "beat_markers": beats_info.get("beats") or [],
         "bpm_estimate": beats_info.get("bpm"),
         "beat_confidence": beats_info.get("confidence"),
@@ -519,6 +522,7 @@ async def _analyze_inputs(
     enable_text_behind: bool,
     quality: str,
     smart_shot_selection: bool = True,
+    drop_time_override: float | None = None,
 ) -> tuple[Path, float, int, Path | None, dict, dict, dict, dict]:
     clip_count = len([c for c in (clips or []) if c and c.filename]) or 1
     chosen_style = _resolve_requested_style(prompt, style, niche, preset)
@@ -529,11 +533,31 @@ async def _analyze_inputs(
     if audio and audio.filename:
         audio_path = await save_upload(audio, folder, "audio")
     beats_info = {"beats": [], "bass_hits": [], "bpm": None, "confidence": 0.0, "lead_ms": -35.0}
+    drop_time = None
+    drop2_time = None
+    onsets = []
     if audio_path:
         try:
             beats_info = analyze_beats(audio_path, duration)
         except Exception:
             beats_info = {"beats": [], "bass_hits": [], "bpm": None, "confidence": 0.0, "lead_ms": -35.0}
+        try:
+            if drop_time_override is not None:
+                drop_time = float(drop_time_override)
+                drops = [drop_time]
+            else:
+                drops = detect_drops(audio_path, duration)
+                onsets = detect_onsets_energy_delta(audio_path, duration)
+                drop_time = drops[0] if drops else None
+                drop2_time = drops[1] if len(drops) > 1 else None
+        except Exception:
+            drops = []
+            onsets = []
+            drop_time = drop_time_override if drop_time_override is not None else None
+            drop2_time = None
+        beats_info["drop_time"] = drop_time
+        beats_info["drop2_time"] = drop2_time
+        beats_info["onsets"] = onsets
 
     plan = build_plan(
         duration,
@@ -542,6 +566,8 @@ async def _analyze_inputs(
         bass_hits=beats_info.get("bass_hits") or [],
         style=chosen_style,
         retention_path=folder / "retention_plan.json",
+        drop_time=drop_time,
+        drop2_time=drop2_time,
     )
     studio = _studio_payload(
         wm_brand, wm_style, camera_mode, cutout_mode, punch_intensity,
@@ -585,6 +611,7 @@ async def analyze(
     fx_json: str = Form("{}"),
     per_clip_fx: str = Form(""),
     smart_shot_selection: bool = Form(True),
+    drop_time: float | None = Form(None),
     cc_preset: str = Form(""),
     cc_intensity: float = Form(1.0),
     enhance_4k_clarity: float = Form(-1.0),
@@ -605,6 +632,7 @@ async def analyze(
             watermark_brand, watermark_style, camera_mode, cutout_mode,
             punch_intensity, safe_zone_preset, reframe, behind_text,
             enable_text_behind, quality, smart_shot_selection,
+            drop_time_override=drop_time,
         )
         plan = _apply_text_options(
             plan, video_text, text_template, text_placement,
@@ -666,6 +694,7 @@ async def render(
     fx_json: str = Form("{}"),
     per_clip_fx: str = Form(""),
     smart_shot_selection: bool = Form(True),
+    drop_time: float | None = Form(None),
     cc_preset: str = Form(""),
     cc_intensity: float = Form(1.0),
     enhance_4k_clarity: float = Form(-1.0),
@@ -703,6 +732,7 @@ async def render(
                 watermark_brand, watermark_style, camera_mode, cutout_mode,
                 punch_intensity, safe_zone_preset, reframe, behind_text,
                 enable_text_behind, quality, smart_shot_selection,
+                drop_time_override=drop_time,
             )
 
         edit_plan = base_plan
@@ -888,6 +918,7 @@ async def edit(
     fx_json: str = Form("{}"),
     per_clip_fx: str = Form(""),
     smart_shot_selection: bool = Form(True),
+    drop_time: float | None = Form(None),
     cc_preset: str = Form(""),
     cc_intensity: float = Form(1.0),
     enhance_4k_clarity: float = Form(-1.0),
@@ -1018,6 +1049,19 @@ def presets():
         ],
         "niche_presets": [
             {"id": key, **value} for key, value in sorted(NICHE_STYLES.items())
+        ],
+        "transitions": [
+            "liquid_smear",
+            "spin_90",
+            "speed_streak",
+            "flash_frame",
+            "j_cut",
+            "jump_cut",
+            "l_cut",
+            "radial_wipe",
+            "shake",
+            "whip_pan",
+            "zoom_punch",
         ],
         "cutout_modes": list_cutout_modes(),
         "quality_options": QUALITY_OPTIONS,

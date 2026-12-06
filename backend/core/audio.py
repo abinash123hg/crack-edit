@@ -67,6 +67,55 @@ def _rms(values: list[float]) -> float:
     return math.sqrt(sum(v * v for v in values) / len(values))
 
 
+def detect_drops(
+    path: Path,
+    duration: float,
+    *,
+    sample_rate: int = 22050,
+    rms_gap: float = 0.15,
+    rms_factor: float = 2.5,
+    window_ms: int = 1000,
+    min_gap_between: float = 3.0,
+) -> list[float]:
+    """Detect up to two 'drops': largest sustained RMS jumps.
+
+    Returns a sorted list of up to 2 timestamps.  The second drop must be at
+    least ``min_gap_between`` seconds after the first.
+    """
+    samples, sr = _decode_pcm_mono(path, sample_rate=sample_rate, max_seconds=duration)
+    duration = min(float(duration), len(samples) / sr) if samples else float(duration)
+    if duration < 1.0:
+        return []
+    win_size = max(1, int(sr * window_ms / 1000.0))
+    step = max(1, int(sr * rms_gap))
+    rms_vals: list[float] = []
+    for i in range(0, len(samples) - win_size, step):
+        chunk = samples[i : i + win_size]
+        rms_vals.append(_rms([x for x in chunk]))
+    if len(rms_vals) < 3:
+        return []
+    candidates: list[tuple[float, float]] = []
+    for i in range(1, len(rms_vals)):
+        earlier = rms_vals[:i]
+        if not earlier:
+            continue
+        median_earlier = _rms(earlier)
+        if median_earlier > 0 and rms_vals[i] >= rms_factor * median_earlier:
+            strength = rms_vals[i] / median_earlier
+            t = round((i * step + win_size / 2.0) / sr, 3)
+            candidates.append((t, strength))
+    if not candidates:
+        return []
+    candidates.sort(key=lambda item: -item[1])
+    selected: list[float] = []
+    for t, _strength in candidates:
+        if all(abs(t - existing) >= min_gap_between for existing in selected):
+            selected.append(t)
+            if len(selected) >= 2:
+                break
+    return sorted(selected)
+
+
 def detect_drop(
     path: Path,
     duration: float,
@@ -76,13 +125,18 @@ def detect_drop(
     rms_factor: float = 2.5,
     window_ms: int = 1000,
 ) -> float | None:
+    """Backward-compatible single-drop detector."""
+    drops = detect_drops(
+        path, duration, sample_rate=sample_rate, rms_gap=rms_gap,
+        rms_factor=rms_factor, window_ms=window_ms,
+    )
+    return drops[0] if drops else None
     """Detect the 'drop' in a clip: the largest sustained RMS jump.
 
     Scans the audio RMS in 1s windows.  The 'drop' is the window whose RMS
     is at least rms_factor times the median RMS of all preceding windows.
     Returns the timestamp (seconds) of the window start, or None.
     """
-    from .media import _decode_pcm_mono
     samples, sr = _decode_pcm_mono(path, sample_rate=sample_rate, max_seconds=duration)
     duration = min(float(duration), len(samples) / sr) if samples else float(duration)
     if duration < 1.0:
@@ -119,7 +173,6 @@ def detect_onsets_energy_delta(
     gap: float = 0.15,
 ) -> list[float]:
     """Detect onsets using an energy-delta peak picker (min gap 0.15s)."""
-    from .media import _decode_pcm_mono
     samples, sr = _decode_pcm_mono(path, sample_rate=sample_rate, max_seconds=duration)
     duration = min(float(duration), len(samples) / sr) if samples else float(duration)
     if duration < gap:
@@ -1000,5 +1053,6 @@ __all__ = [
     "_spectral_flux_onsets",
     "_bass_energy_timestamps",
     "detect_drop",
+    "detect_drops",
     "detect_onsets_energy_delta",
 ]

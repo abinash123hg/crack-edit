@@ -20,6 +20,7 @@ from .filter_utils import (
 __all__ = [
     "brand_logo_png",
     "corner_lock",
+    "vertical_corner_lock",
     "logo_reveal",
     "logo_shine",
     "pulsing_watermark",
@@ -211,4 +212,31 @@ def logo_shine(params: Mapping[str, Any] | None = None) -> str:
         segment(in_label, ["format=yuv420p"], "ls_base"),
         f"[ls_base][ls_shine]overlay=x='{x_expr}':y=0:format=auto,"
         f"format=yuv420p[{out_label}]",
+    )
+
+def vertical_corner_lock(params: Mapping[str, Any] | None = None) -> str:
+    """Vertical brand watermark: text rotated 90 degrees, bottom-left, 60% opacity."""
+    p = coerce_params(params)
+    in_label = str(p.get("in_label") or "0:v").strip("[]")
+    out_label = str(p.get("out_label") or "vout").strip("[]")
+    logo_label = str(p.get("logo_label") or "1:v").strip("[]")
+    opacity = clamp(p.get("opacity", 0.60), 0.0, 1.0, "opacity")
+    margin = clamp(p.get("margin", 0), 0.0, 400.0, "margin")
+    if margin <= 0:
+        x_expr = "w*0.13"
+        y_expr = "h-h*0.22-h"
+    else:
+        x_expr = f"{margin:.0f}"
+        y_expr = f"H-h-{margin:.0f}"
+    chain = ["format=rgba", "transpose=1", f"colorchannelmixer=aa={opacity:.2f}"]
+    logo_width = int(clamp(p.get("logo_width", 0), 0, 1080, "logo_width"))
+    if logo_width:
+        chain.insert(2, f"scale={logo_width}:-1")
+    fade = clamp(p.get("fade", 0.0), 0.0, 5.0, "fade")
+    if fade > 0:
+        chain.append(f"fade=t=in:st=0:d={fade:.2f}:alpha=1")
+    return graph(
+        segment(logo_label, chain, "vwm_logo"),
+        segment(in_label, ["format=yuv420p"], "vwm_base"),
+        f"[vwm_base][vwm_logo]overlay=x={x_expr}:y={y_expr}:format=auto,format=yuv420p[{out_label}]",
     )

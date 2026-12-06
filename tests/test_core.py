@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 
 from backend.core.planner import build_plan, validate_edit_plan
 from backend.core.pro_pipeline import is_valid_vertical_resolution
@@ -215,6 +216,28 @@ class TextTemplateTests(unittest.TestCase):
         self.assertTrue(needs_subject_mask("behind_subject_3d", "center_3d"))
         self.assertTrue(needs_subject_mask("royal_gold", "behind_subject"))
         self.assertFalse(needs_subject_mask("royal_gold", "center_3d"))
+
+
+    def test_detect_drops_synthetic(self):
+        import wave, numpy as np, tempfile, os
+        sr = 22050
+        dur = 12.0
+        t = np.arange(int(sr * dur)) / sr
+        sig = np.where(t < 8.0, 0.02 * np.random.RandomState(1).randn(len(t)),
+                       0.2 * np.random.RandomState(2).randn(len(t)))
+        pcm = (sig * 32767).astype(np.int16)
+        fd, path = tempfile.mkstemp(suffix=".wav")
+        os.close(fd)
+        with wave.open(path, "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr)
+            w.writeframes(pcm.tobytes())
+        try:
+            from backend.core import audio
+            drops = audio.detect_drops(Path(path), dur)
+            self.assertTrue(len(drops) >= 1)
+            self.assertAlmostEqual(drops[0], 8.0, delta=0.3)
+        finally:
+            os.unlink(path)
 
 
 if __name__ == "__main__":

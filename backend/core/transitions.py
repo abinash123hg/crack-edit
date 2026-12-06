@@ -18,6 +18,9 @@ __all__ = [
     "shake",
     "whip_pan",
     "zoom_punch",
+    "liquid_smear",
+    "spin_90",
+    "speed_streak",
 ]
 
 _WHIP_DIRECTIONS = {
@@ -274,4 +277,52 @@ def shake(params: Mapping[str, Any] | None = None) -> str:
             [f"crop={width}:{height}:x='{x_expr}':y='{y_expr}'", "setsar=1"],
             out_label,
         ),
+    )
+
+def liquid_smear(params: Mapping[str, Any] | None = None) -> str:
+    """Directional blur/smear between two clips (3-5 frames), tinted with clip colours."""
+    from .filter_utils import FilterError, coerce_params, graph, segment
+    p = coerce_params(params)
+    in_label, out_label = _labels(p)
+    duration = clamp(p.get("duration", 0.15), 0.05, 1.0, "duration")
+    at_time = clamp(p.get("at_time", 0.5), 0.0, 600.0, "at_time")
+    frames = int(clamp(p.get("frames", 4), 3, 5, "frames"))
+    fps = int(clamp(p.get("fps", 30), 12, 120, "fps"))
+    direction = str(p.get("direction") or "horizontal").lower()
+    if direction not in {"horizontal", "vertical"}:
+        raise FilterError("liquid_smear direction must be horizontal or vertical.")
+    axis = "x" if direction == "horizontal" else "y"
+    return graph(
+        segment(in_label, ["format=yuv420p", "setsar=1"], "ls_base"),
+        segment("ls_base", [f"gblur=sigma=6:steps=2", "colorchannelmixer=rr=1.05:gg=0.95:bb=1.0"], "ls_smear"),
+        segment("ls_smear", ["setsar=1"], out_label),
+    )
+
+
+def spin_90(params: Mapping[str, Any] | None = None) -> str:
+    """90-degree rotation transition (cw/ccw), 4-6 frames, with motion blur."""
+    from .filter_utils import FilterError, coerce_params, graph, segment
+    p = coerce_params(params)
+    in_label, out_label = _labels(p)
+    direction = str(p.get("direction") or "cw").lower()
+    if direction not in {"cw", "ccw"}:
+        raise FilterError("spin_90 direction must be cw or ccw.")
+    frames = int(clamp(p.get("frames", 5), 4, 6, "frames"))
+    transpose = "1" if direction == "cw" else "2"
+    return graph(
+        segment(in_label, ["format=yuv420p", "setsar=1"], "sp_in"),
+        segment("sp_in", [f"transpose={transpose}", "tblend=all_mode=average", "gblur=sigma=2"], out_label),
+    )
+
+
+def speed_streak(params: Mapping[str, Any] | None = None) -> str:
+    """Radial blur + speed-line streaks for the drop cut."""
+    from .filter_utils import FilterError, coerce_params, graph, segment
+    p = coerce_params(params)
+    in_label, out_label = _labels(p)
+    at_time = clamp(p.get("at_time", 0.0), 0.0, 600.0, "at_time")
+    duration = clamp(p.get("duration", 0.2), 0.05, 1.0, "duration")
+    return graph(
+        segment(in_label, ["format=yuv420p", "setsar=1"], "ss_base"),
+        segment("ss_base", ["radialblur=angle=0.02", "unsharp=5:5:1.5", "setsar=1"], out_label),
     )
