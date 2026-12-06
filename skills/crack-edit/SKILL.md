@@ -179,6 +179,37 @@ API fields for `/api/analyze`, `/api/render` and `/api/edit`: `cc_preset`
 fields, where `-1` means "keep the planner default" and `0` switches the part
 off. `/api/presets` returns `cc_presets`, `cc_categories` and `cc_enhancers`.
 
+### After Effects text bundle (54 presets)
+
+The companion panel `tools/ae/GHXZ_Lightweight_Toolkit.jsx` (section 9) builds
+one animated text layer at the playhead from 54 native presets in 11
+categories. Everything is native: text animators, Glow, Drop Shadow, Bevel
+Alpha, Turbulent Displace, Wave Warp, Venetian Blinds, Linear Wipe and Fill.
+
+| Category | Presets |
+|----------|---------|
+| Kinetic & Typography | Kinetic Pop, Word Slam, Rapid Fire, Tracking Expand, Stagger Reveal, Elastic Drop |
+| Cinematic & Title | Trailer Title, Movie Credit, Elegant Fade, Gold Reveal, Letter Spacing Title, Slow Zoom Title |
+| Social & Viral | Viral Pop, Neon Pulse, Shake Impact, Color Cycle, Highlight Bar, Sticker Pop |
+| Glitch & Cyber | Glitch Slice, RGB Split, Scanline Type, Terminal Type, Hologram Flicker, Cyber Glow |
+| Minimal & Lower Third | Minimal Fade, Thin Uppercase, Lower Third, Quote Italic, Date Stamp, Caption Bar |
+| Fire & Burn | Burn Ember, Inferno Title, Laser Burn, Scorch Shadow |
+| Neon, Glow & Shade | Glow Shade, Neon Tube, Dual Shadow, Soft Halo |
+| Chrome, Foil & Gradient | Chrome Polish, Holographic Foil, Gold Foil, Gradient Shimmer |
+| Captions & Karaoke | Karaoke Color, Karaoke Box, Beast Caption, Subtitle Pop |
+| Flip, Stretch & Wave | Flipboard, Stretch In, Bounce In, Liquid Wave |
+| Retro & Echo | VHS Track, CRT Scan, Echo Trail, Super 8 Flicker |
+
+Usage: category → preset → type the text → set the size → **Add Premium Text
+Layer**. Animation is keyframed on text animators, so it retimes normally.
+
+Honest limits: styling uses `Arial-BoldMT` (and `Times-Italic` for Quote
+Italic); effects that an AE build does not expose are skipped one by one;
+Trailer Title and Echo Trail create extra `_DEPTH*` / `_ECHO*` layers. These
+presets are **After Effects only** - the FFmpeg render path still uses the
+eight `drawtext` templates in `backend/core/text_templates.py`, so never claim
+`/api/render` can produce these 54 styles.
+
 **QA gate (section J) – must run on every render:**
 
 - J.1 Resolution & aspect: output is 1080×1920 (high‑Power), 720×1280 (student), or 480×854 (ultra‑low). Correct reframe applied.

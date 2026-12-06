@@ -190,6 +190,20 @@ at 1.8/1.4/0.6 s after a reversed render, and unchanged after a trap edit.
 - `scramble_text`, the particle generators and `brand_logo_png` require Pillow
   (listed in `requirements.txt`).
 
+## After Effects companion panel
+
+`tools/ae/GHXZ_Lightweight_Toolkit.jsx` is a dockable After Effects panel that
+mirrors the app's finishing looks using native effects only (no plugins):
+
+- Beat detection to layer markers, shake/zoom expressions, impact flashes.
+- 4K crisp master look, studio watermark, cutout rig (text behind subject).
+- **50 CC presets + Enhance Suite** applied as one adjustment layer.
+- **54 premium text presets** in 11 categories: kinetic, cinematic, social,
+  glitch, minimal, fire & burn, neon glow & shade, chrome/foil/gradient,
+  karaoke captions, flip/stretch/wave, and retro/echo.
+
+Installation and workflow: [`tools/ae/INSTALL.md`](tools/ae/INSTALL.md).
+
 ## Performance profiles
 
 Selected by available RAM / CPU cores, or forced in UI / API.

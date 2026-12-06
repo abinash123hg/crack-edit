@@ -72,6 +72,87 @@ var CC_PRESETS = [
         {id: "retro_70s_sunfade", label: "Retro 70s Sunfade", cat: "film_vintage", contrast: 1.0, saturation: 0.78, brightness: 0.06, warmth: 8.0, tint: 0.0}
     ];
 
+// ---- Premium Text Bundle: 54 native text animations ----
+var TEXT_BUNDLE_CATEGORIES = [
+    {id: "kinetic", label: "Kinetic & Typography"},
+    {id: "cinematic", label: "Cinematic & Title"},
+    {id: "social", label: "Social & Viral"},
+    {id: "glitch", label: "Glitch & Cyber"},
+    {id: "minimal", label: "Minimal & Lower Third"},
+    {id: "burn", label: "Fire & Burn"},
+    {id: "glow", label: "Neon, Glow & Shade"},
+    {id: "metal", label: "Chrome, Foil & Gradient"},
+    {id: "captions", label: "Captions & Karaoke"},
+    {id: "motion", label: "Flip, Stretch & Wave"},
+    {id: "retro", label: "Retro & Echo"}
+];
+var TEXT_BUNDLE_PRESETS = [
+    {id: "kinetic_pop", label: "Kinetic Pop", cat: "kinetic", recipe: "pop", caps: true, color: [1, 1, 1], shadow: true, duration: 0.55, sizeScale: 1.0},
+    {id: "word_slam", label: "Word Slam", cat: "kinetic", recipe: "slam", caps: true, color: [1, 1, 1], glow: true, duration: 0.5, sizeScale: 1.05},
+    {id: "rapid_fire", label: "Rapid Fire", cat: "kinetic", recipe: "pop", caps: true, color: [0.35, 0.95, 1], shadow: true, duration: 0.32, sizeScale: 0.95},
+    {id: "tracking_expand", label: "Tracking Expand", cat: "kinetic", recipe: "tracking", caps: true, color: [1, 1, 1], duration: 0.85, sizeScale: 0.9},
+    {id: "stagger_reveal", label: "Stagger Reveal", cat: "kinetic", recipe: "slam", caps: true, color: [1, 1, 1], shadow: true, duration: 0.9, sizeScale: 1.15},
+    {id: "elastic_drop", label: "Elastic Drop", cat: "kinetic", recipe: "pop", caps: true, color: [1, 0.82, 0.35], shadow: true, duration: 0.95, sizeScale: 1.0},
+
+    {id: "trailer_title", label: "Trailer Title", cat: "cinematic", recipe: "extrude", caps: true, color: [1, 1, 1], glow: true, duration: 1.5, sizeScale: 1.2},
+    {id: "movie_credit", label: "Movie Credit", cat: "cinematic", recipe: "fadeUp", caps: true, color: [0.95, 0.95, 0.95], duration: 1.6, sizeScale: 0.7},
+    {id: "elegant_fade", label: "Elegant Fade", cat: "cinematic", recipe: "blurIn", caps: true, color: [1, 1, 1], duration: 1.4, sizeScale: 0.9},
+    {id: "gold_reveal", label: "Gold Reveal", cat: "cinematic", recipe: "wipe", caps: true, color: [1, 0.82, 0.35], glow: true, duration: 1.2, sizeScale: 1.1},
+    {id: "letter_spacing_title", label: "Letter Spacing Title", cat: "cinematic", recipe: "tracking", caps: true, color: [1, 1, 1], tracking: 40, duration: 1.6, sizeScale: 0.85},
+    {id: "slow_zoom", label: "Slow Zoom Title", cat: "cinematic", recipe: "pop", caps: true, color: [1, 1, 1], duration: 2.0, sizeScale: 1.1},
+
+    {id: "viral_pop", label: "Viral Pop", cat: "social", recipe: "pop", caps: true, color: [1, 1, 1], shadow: true, duration: 0.45, sizeScale: 1.0},
+    {id: "neon_pulse", label: "Neon Pulse", cat: "social", recipe: "glowPulse", caps: true, color: [0.3, 0.95, 1], glow: true, stroke: true, duration: 0.9, sizeScale: 1.0},
+    {id: "shake_impact", label: "Shake Impact", cat: "social", recipe: "slam", caps: true, color: [1, 1, 1], shadow: true, duration: 0.35, sizeScale: 1.05},
+    {id: "color_cycle", label: "Color Cycle", cat: "social", recipe: "glowPulse", caps: true, color: [1, 0.4, 0.85], glow: true, duration: 0.8, sizeScale: 1.0},
+    {id: "highlight_bar", label: "Highlight Bar", cat: "social", recipe: "wipe", caps: true, color: [1, 0.95, 0.3], duration: 0.7, sizeScale: 0.95},
+    {id: "sticker_pop", label: "Sticker Pop", cat: "social", recipe: "pop", caps: true, color: [1, 0.45, 0.75], stroke: true, shadow: true, duration: 0.5, sizeScale: 1.0},
+
+    {id: "glitch_slice", label: "Glitch Slice", cat: "glitch", recipe: "glitch", caps: true, color: [1, 1, 1], glow: true, duration: 0.6, sizeScale: 1.0},
+    {id: "rgb_split", label: "RGB Split", cat: "glitch", recipe: "glitch", caps: true, color: [0.35, 0.95, 1], glow: true, duration: 0.55, sizeScale: 1.05},
+    {id: "scanline_type", label: "Scanline Type", cat: "glitch", recipe: "typewriter", caps: true, color: [0.35, 0.95, 1], glow: true, duration: 0.8, sizeScale: 0.85},
+    {id: "terminal_type", label: "Terminal Type", cat: "glitch", recipe: "typewriter", caps: true, color: [0.35, 1, 0.45], glow: true, duration: 0.9, sizeScale: 0.8},
+    {id: "hologram_flicker", label: "Hologram Flicker", cat: "glitch", recipe: "flicker", caps: true, color: [0.6, 0.95, 1], glow: true, duration: 1.0, sizeScale: 0.95},
+    {id: "cyber_glow", label: "Cyber Glow", cat: "glitch", recipe: "glowPulse", caps: true, color: [0.4, 0.9, 1], glow: true, duration: 1.1, sizeScale: 1.0},
+
+    {id: "minimal_fade", label: "Minimal Fade", cat: "minimal", recipe: "fadeUp", caps: true, color: [1, 1, 1], duration: 1.2, sizeScale: 0.8},
+    {id: "thin_uppercase", label: "Thin Uppercase", cat: "minimal", recipe: "tracking", caps: true, color: [1, 1, 1], tracking: 24, duration: 1.4, sizeScale: 0.7},
+    {id: "lower_third", label: "Lower Third", cat: "minimal", recipe: "fadeUp", caps: true, color: [1, 1, 1], shadow: true, duration: 1.0, sizeScale: 0.55},
+    {id: "quote_italic", label: "Quote Italic", cat: "minimal", recipe: "fadeUp", caps: false, color: [0.95, 0.95, 0.95], italic: true, duration: 1.3, sizeScale: 0.75},
+    {id: "date_stamp", label: "Date Stamp", cat: "minimal", recipe: "minimalFade", caps: true, color: [1, 1, 1], duration: 0.8, sizeScale: 0.45},
+    {id: "caption_bar", label: "Caption Bar", cat: "minimal", recipe: "wipe", caps: true, color: [1, 1, 1], duration: 0.6, sizeScale: 0.6},
+
+    {id: "burn_ember", label: "Burn Ember", cat: "burn", recipe: "burn", caps: true, color: [1, 0.55, 0.15], glow: true, burnAmount: 20, duration: 1.2, sizeScale: 1.0},
+    {id: "inferno_title", label: "Inferno Title", cat: "burn", recipe: "burn", caps: true, color: [1, 0.78, 0.2], glow: true, burnAmount: 30, duration: 1.6, sizeScale: 1.15},
+    {id: "laser_burn", label: "Laser Burn", cat: "burn", recipe: "wipeHot", caps: true, color: [1, 0.9, 0.5], glow: true, duration: 0.9, sizeScale: 1.0},
+    {id: "scorch_shadow", label: "Scorch Shadow", cat: "burn", recipe: "burn", caps: true, color: [0.92, 0.36, 0.12], glow: true, shadow: true, burnAmount: 16, duration: 1.0, sizeScale: 1.05},
+
+    {id: "glow_shade", label: "Glow Shade", cat: "glow", recipe: "glowShade", caps: true, color: [1, 1, 1], glow: true, shadow: true, duration: 0.9, sizeScale: 1.0},
+    {id: "neon_tube", label: "Neon Tube", cat: "glow", recipe: "glowShade", caps: true, color: [0.3, 0.95, 1], glow: true, stroke: true, duration: 1.0, sizeScale: 1.0},
+    {id: "dual_shadow", label: "Dual Shadow", cat: "glow", recipe: "dualShadow", caps: true, color: [1, 1, 1], duration: 0.9, sizeScale: 1.05},
+    {id: "soft_halo", label: "Soft Halo", cat: "glow", recipe: "glowShade", caps: true, color: [1, 0.9, 0.75], glow: true, duration: 1.2, sizeScale: 1.0},
+
+    {id: "chrome_polish", label: "Chrome Polish", cat: "metal", recipe: "chrome", caps: true, color: [0.86, 0.9, 0.95], duration: 1.1, sizeScale: 1.1},
+    {id: "holographic_foil", label: "Holographic Foil", cat: "metal", recipe: "foil", caps: true, color: [1, 1, 1], glow: true, hueShift: 200, duration: 1.4, sizeScale: 1.05},
+    {id: "gold_foil", label: "Gold Foil", cat: "metal", recipe: "foil", caps: true, color: [1, 0.82, 0.35], glow: true, hueShift: 35, duration: 1.3, sizeScale: 1.1},
+    {id: "gradient_shimmer", label: "Gradient Shimmer", cat: "metal", recipe: "foil", caps: true, color: [1, 0.6, 0.9], glow: true, hueShift: 300, duration: 1.2, sizeScale: 1.0},
+
+    {id: "karaoke_color", label: "Karaoke Color", cat: "captions", recipe: "karaoke", caps: true, color: [1, 1, 1], highlight: [1, 0.55, 0.1], duration: 1.2, sizeScale: 0.7},
+    {id: "karaoke_box", label: "Karaoke Box", cat: "captions", recipe: "karaoke", caps: true, color: [1, 1, 1], highlight: [1, 0.42, 0.05], stroke: true, duration: 1.2, sizeScale: 0.7},
+    {id: "beast_caption", label: "Beast Caption", cat: "captions", recipe: "beastCaption", caps: true, color: [1, 1, 1], stroke: true, shadow: true, duration: 0.8, sizeScale: 0.75},
+    {id: "subtitle_pop", label: "Subtitle Pop", cat: "captions", recipe: "beastCaption", caps: true, color: [1, 1, 0.85], stroke: true, duration: 0.7, sizeScale: 0.65},
+
+    {id: "flipboard", label: "Flipboard", cat: "motion", recipe: "flip", caps: true, color: [1, 1, 1], duration: 0.9, sizeScale: 1.0},
+    {id: "stretch_in", label: "Stretch In", cat: "motion", recipe: "stretch", caps: true, color: [1, 1, 1], duration: 0.7, sizeScale: 1.05},
+    {id: "bounce_in", label: "Bounce In", cat: "motion", recipe: "bounce", caps: true, color: [1, 0.9, 0.4], shadow: true, duration: 0.9, sizeScale: 1.0},
+    {id: "liquid_wave", label: "Liquid Wave", cat: "motion", recipe: "wave", caps: true, color: [0.5, 0.95, 1], glow: true, duration: 1.4, sizeScale: 1.0},
+
+    {id: "vhs_track", label: "VHS Track", cat: "retro", recipe: "vhs", caps: true, color: [1, 1, 1], glow: true, duration: 0.7, sizeScale: 1.0},
+    {id: "crt_scan", label: "CRT Scan", cat: "retro", recipe: "crt", caps: true, color: [0.6, 1, 0.7], glow: true, duration: 1.0, sizeScale: 1.0},
+    {id: "echo_trail", label: "Echo Trail", cat: "retro", recipe: "echo", caps: true, color: [1, 0.6, 0.9], glow: true, duration: 1.1, sizeScale: 1.0},
+    {id: "super8_flicker", label: "Super 8 Flicker", cat: "retro", recipe: "flicker", caps: true, color: [1, 0.85, 0.6], duration: 1.2, sizeScale: 1.0}
+];
+
 (function (thisObj) {
 
     function buildUI(thisObj) {
@@ -332,6 +413,68 @@ var CC_PRESETS = [
                     ccGlowBox.value,
                     ccGrainBox.value,
                     ccVignetteBox.value
+                );
+            };
+
+            // ---- Premium Text Bundle ----
+            var textBundleGroup = pal.add("panel", undefined, "9. Premium Text Bundle (" + TEXT_BUNDLE_PRESETS.length + ")");
+            textBundleGroup.orientation = "column";
+            textBundleGroup.alignChildren = ["fill", "top"];
+            textBundleGroup.margins = 10;
+
+            var tbTextRow = textBundleGroup.add("group");
+            tbTextRow.add("statictext", undefined, "Text:");
+            var tbTextEdit = tbTextRow.add("edittext", undefined, "PREMIUM TITLE");
+            tbTextEdit.preferredSize.width = 180;
+
+            var tbCatRow = textBundleGroup.add("group");
+            tbCatRow.add("statictext", undefined, "Category:");
+            var tbCatDrop = tbCatRow.add("dropdownlist", undefined, ["All " + TEXT_BUNDLE_PRESETS.length + " presets"]);
+            for (var tbCat = 0; tbCat < TEXT_BUNDLE_CATEGORIES.length; tbCat++) {
+                tbCatDrop.add("item", TEXT_BUNDLE_CATEGORIES[tbCat].label);
+            }
+            tbCatDrop.selection = 0;
+            tbCatDrop.preferredSize.width = 200;
+
+            var tbPresetRow = textBundleGroup.add("group");
+            tbPresetRow.add("statictext", undefined, "Preset:");
+            var tbPresetDrop = tbPresetRow.add("dropdownlist", undefined, ["-"]);
+            tbPresetDrop.preferredSize.width = 200;
+            var tbPresetIndexes = [];
+
+            var refreshTbPresets = function () {
+                var catIndex = tbCatDrop.selection ? tbCatDrop.selection.index : 0;
+                var catId = catIndex > 0 ? TEXT_BUNDLE_CATEGORIES[catIndex - 1].id : "";
+                tbPresetDrop.removeAll();
+                tbPresetIndexes = [];
+                for (var i = 0; i < TEXT_BUNDLE_PRESETS.length; i++) {
+                    if (catId && TEXT_BUNDLE_PRESETS[i].cat !== catId) continue;
+                    tbPresetDrop.add("item", TEXT_BUNDLE_PRESETS[i].label);
+                    tbPresetIndexes.push(i);
+                }
+                if (tbPresetDrop.items.length) tbPresetDrop.selection = 0;
+            };
+            tbCatDrop.onChange = refreshTbPresets;
+            refreshTbPresets();
+
+            var tbSizeRow = textBundleGroup.add("group");
+            tbSizeRow.add("statictext", undefined, "Size:");
+            var tbSizeSlider = tbSizeRow.add("slider", undefined, 90, 24, 220);
+            tbSizeSlider.preferredSize.width = 100;
+            var tbSizeVal = tbSizeRow.add("statictext", undefined, "90 pt");
+            tbSizeVal.preferredSize.width = 44;
+            tbSizeSlider.onChanging = function () {
+                tbSizeVal.text = Math.round(tbSizeSlider.value) + " pt";
+            };
+
+            var btnTextBundle = textBundleGroup.add("button", undefined, "Add Premium Text Layer");
+            btnTextBundle.onClick = function () {
+                var index = tbPresetDrop.selection
+                    ? tbPresetIndexes[tbPresetDrop.selection.index] : 0;
+                applyTextPreset(
+                    TEXT_BUNDLE_PRESETS[index],
+                    tbTextEdit.text,
+                    Math.round(tbSizeSlider.value)
                 );
             };
 
@@ -888,6 +1031,485 @@ var CC_PRESETS = [
 
         app.endUndoGroup();
         alert("S-Curve (Easy Ease) applied to Time Remap on selected layers.");
+    }
+
+    // =========================================================================
+    // 10. PREMIUM TEXT BUNDLE ENGINE (native text animators + effects)
+    // =========================================================================
+    function _tbStyleText(layer, preset, size) {
+        var doc = layer.property("Source Text").value;
+        try { doc.fontSize = Math.round(size); } catch (eSize) {}
+        try {
+            doc.font = preset.italic ? "Times-Italic" : "Arial-BoldMT";
+        } catch (eFont) {}
+        try {
+            doc.applyFill = true;
+            doc.fillColor = preset.color;
+        } catch (eFill) {}
+        try {
+            doc.applyStroke = !!preset.stroke;
+            if (preset.stroke) {
+                doc.strokeColor = preset.strokeColor || preset.color;
+                doc.strokeWidth = 2;
+            }
+        } catch (eStroke) {}
+        try { doc.tracking = preset.tracking || 0; } catch (eTrack) {}
+        try { doc.justification = ParagraphJustification.CENTER_JUSTIFY; } catch (eJust) {}
+        layer.property("Source Text").setValue(doc);
+    }
+
+    function _tbAnimator(layer, name) {
+        var animators = layer.property("Text").property("Animators");
+        var anim = animators.addProperty("ADBE Text Animator");
+        anim.name = name;
+        return anim;
+    }
+
+    function _tbAnimProp(anim, name) {
+        return anim.property("Properties").property(name);
+    }
+
+    function _tbEase(prop, t0, v0, t1, v1, easeIn, easeOut) {
+        prop.setValueAtTime(t0, v0);
+        prop.setValueAtTime(t1, v1);
+        var ki = new KeyframeEase(easeIn === undefined ? 0.5 : easeIn, 25);
+        var ko = new KeyframeEase(easeOut === undefined ? 0.5 : easeOut, 25);
+        try {
+            prop.setTemporalEaseAtKey(1, [ki, ki], [ko, ko]);
+            prop.setTemporalEaseAtKey(2, [ki, ki], [ko, ko]);
+        } catch (eTwo) {
+            try {
+                prop.setTemporalEaseAtKey(1, [ki], [ko]);
+                prop.setTemporalEaseAtKey(2, [ki], [ko]);
+            } catch (eOne) {}
+        }
+    }
+
+    function _tbGlow(layer, radius, intensity) {
+        try {
+            var glow = layer.effect.addProperty("ADBE Glow");
+            try { glow.property("Glow Threshold").setValue(45); } catch (e1) {}
+            try { glow.property("Glow Radius").setValue(radius || 30); } catch (e2) {}
+            try { glow.property("Glow Intensity").setValue(intensity || 1.2); } catch (e3) {}
+            return glow;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function _tbShadow(layer) {
+        try {
+            var shadow = layer.effect.addProperty("ADBE Drop Shadow");
+            try { shadow.property("Opacity").setValue(65); } catch (e1) {}
+            try { shadow.property("Distance").setValue(8); } catch (e2) {}
+            try { shadow.property("Softness").setValue(14); } catch (e3) {}
+            try { shadow.property("Direction").setValue(135); } catch (e4) {}
+        } catch (e) {}
+    }
+
+    function _tbFill(layer, color) {
+        try {
+            var fill = layer.effect.addProperty("ADBE Fill");
+            try { fill.property("Color").setValue(color); } catch (eColor) {}
+            return fill;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function _tbBevel(layer, thickness, intensity) {
+        try {
+            var bevel = layer.effect.addProperty("ADBE Bevel Alpha");
+            try { bevel.property("Edge Thickness").setValue(thickness || 3); } catch (e1) {}
+            try { bevel.property("Light Angle").setValue(135); } catch (e2) {}
+            try { bevel.property("Light Intensity").setValue(intensity || 0.5); } catch (e3) {}
+        } catch (e) {}
+    }
+
+    function _tbTurbulence(layer, amount, size) {
+        try {
+            var turb = layer.effect.addProperty("ADBE Turbulent Displace");
+            try { turb.property("Amount").setValue(amount || 18); } catch (e1) {}
+            try { turb.property("Size").setValue(size || 45); } catch (e2) {}
+            try { turb.property("Evolution").expression = "time * 260"; } catch (e3) {}
+        } catch (e) {}
+    }
+
+    function _tbBlinds(layer, width) {
+        try {
+            var blinds = layer.effect.addProperty("ADBE Venetian Blinds");
+            try { blinds.property("Transition Completion").setValue(0); } catch (e1) {}
+            try { blinds.property("Direction").setValue(90); } catch (e2) {}
+            try { blinds.property("Width").setValue(width || 2); } catch (e3) {}
+            try { blinds.property("Feather").setValue(0); } catch (e4) {}
+        } catch (e) {}
+    }
+
+    function _tbWave(layer, height, width) {
+        try {
+            var wave = layer.effect.addProperty("ADBE Wave Warp");
+            try { wave.property("Wave Height").setValue(height || 16); } catch (e1) {}
+            try { wave.property("Wave Width").setValue(width || 80); } catch (e2) {}
+            try { wave.property("Wave Speed").setValue(1.4); } catch (e3) {}
+        } catch (e) {}
+    }
+
+    function _tbRangeSelector(anim, basedOn, amount) {
+        var sel = anim.property("Selectors").addProperty("ADBE Text Selector");
+        sel.name = "Range";
+        try { sel.property("Advanced").property("Based On").setValue(basedOn); } catch (e1) {}
+        try {
+            sel.property("Advanced").property("Amount").setValue(
+                amount === undefined ? 100 : amount
+            );
+        } catch (e2) {}
+        return sel;
+    }
+
+    function applyTextPreset(preset, rawText, size) {
+        var comp = app.project.activeItem;
+        if (!comp || !(comp instanceof CompItem)) {
+            alert("Select a composition first.");
+            return;
+        }
+        if (!preset) {
+            alert("Pick a text preset first.");
+            return;
+        }
+
+        var value = (rawText || "").replace(/^\s+|\s+$/g, "");
+        if (!value) value = "PREMIUM TITLE";
+        if (preset.caps) value = value.toUpperCase();
+
+        app.beginUndoGroup("Text: " + preset.label);
+        try {
+            var t0 = comp.time > 0 ? comp.time : 0;
+            var layer = comp.layers.addText(value);
+            layer.name = "TXT_" + preset.id.toUpperCase();
+            _tbStyleText(layer, preset, (size || 90) * (preset.sizeScale || 1));
+            try { layer.position.setValue([comp.width / 2, comp.height / 2]); } catch (ePos) {}
+            try { layer.inPoint = t0; } catch (eIn) {}
+            layer.label = 11;
+
+            if (preset.shadow) _tbShadow(layer);
+            if (preset.glow) _tbGlow(layer, 30, 1.2);
+
+            var span = Math.max(0.3, comp.duration - t0);
+            var dur = Math.min(preset.duration || 0.6, span);
+            var t1 = t0 + dur;
+            var opacity = layer.property("Transform").property("Opacity");
+
+            if (preset.recipe === "pop") {
+                var popAnim = _tbAnimator(layer, "Pop");
+                var popScale = _tbAnimProp(popAnim, "Scale");
+                _tbEase(popScale, t0, [0, 0], t0 + dur * 0.65, [115, 115], 0.6, 0.4);
+                try { popScale.setValueAtTime(t1, [100, 100]); } catch (ePop) {}
+                opacity.setValueAtTime(t0, 0);
+                opacity.setValueAtTime(t0 + dur * 0.5, 100);
+            } else if (preset.recipe === "slam") {
+                var slamAnim = _tbAnimator(layer, "Slam");
+                var slamPos = _tbAnimProp(slamAnim, "Position");
+                var slamScale = _tbAnimProp(slamAnim, "Scale");
+                _tbEase(slamPos, t0, [0, 90], t1, [0, 0], 0.7, 0.2);
+                _tbEase(slamScale, t0, [150, 150], t1, [100, 100], 0.7, 0.2);
+                opacity.setValueAtTime(t0, 0);
+                opacity.setValueAtTime(t0 + dur * 0.35, 100);
+            } else if (preset.recipe === "tracking") {
+                var trackAnim = _tbAnimator(layer, "Tracking");
+                var trackProp = _tbAnimProp(trackAnim, "Tracking Amount");
+                _tbEase(trackProp, t0, -45, t1, 0, 0.3, 0.2);
+                opacity.setValueAtTime(t0, 0);
+                opacity.setValueAtTime(t0 + dur * 0.6, 100);
+            } else if (preset.recipe === "fadeUp") {
+                var upAnim = _tbAnimator(layer, "Fade Up");
+                var upPos = _tbAnimProp(upAnim, "Position");
+                _tbEase(upPos, t0, [0, 45], t1, [0, 0], 0.2, 0.2);
+                opacity.setValueAtTime(t0, 0);
+                opacity.setValueAtTime(t1, 100);
+            } else if (preset.recipe === "blurIn") {
+                var blur = null;
+                try {
+                    blur = layer.effect.addProperty("ADBE Gaussian Blur 2");
+                } catch (eBlurNew) {
+                    try {
+                        blur = layer.effect.addProperty("ADBE Gaussian Blur");
+                    } catch (eBlurOld) {}
+                }
+                if (blur) {
+                    try {
+                        var blurProp = blur.property(blur.numProperties > 1 ? "Blurriness" : "Radius");
+                        _tbEase(blurProp, t0, 40, t0 + dur * 0.8, 0, 0.2, 0.3);
+                    } catch (eBlurProp) {}
+                }
+                opacity.setValueAtTime(t0, 0);
+                opacity.setValueAtTime(t0 + dur * 0.7, 100);
+            } else if (preset.recipe === "typewriter") {
+                var typeAnim = _tbAnimator(layer, "Type On");
+                try { _tbAnimProp(typeAnim, "Opacity").setValue(0); } catch (eTypeOpacity) {}
+                try {
+                    var sel = typeAnim.property("Selectors").addProperty("ADBE Text Selector");
+                    sel.name = "Type Range";
+                    try {
+                        sel.property("Advanced").property("Based On").setValue(0);
+                    } catch (eBased) {}
+                    try { sel.property("Start").setValueAtTime(t0, 0); } catch (eStart) {}
+                    try { sel.property("Start").setValueAtTime(t1, 100); } catch (eStart2) {}
+                } catch (eSel) {}
+            } else if (preset.recipe === "wipe") {
+                try {
+                    var wipe = layer.effect.addProperty("ADBE Linear Wipe");
+                    var completion = wipe.property("Transition Completion");
+                    try { wipe.property("Feather").setValue(10); } catch (eFeather) {}
+                    try { wipe.property("Wipe Angle").setValue(90); } catch (eAngle) {}
+                    completion.setValueAtTime(t0, 100);
+                    completion.setValueAtTime(t1, 0);
+                } catch (eWipe) {}
+                opacity.setValueAtTime(t0, 100);
+            } else if (preset.recipe === "flicker") {
+                var flickerTimes = [0, 0.12, 0.2, 0.34, 0.46, 0.6, 0.78, 1];
+                var flickerValues = [0, 100, 25, 100, 55, 100, 80, 100];
+                for (var f = 0; f < flickerTimes.length; f++) {
+                    opacity.setValueAtTime(t0 + dur * flickerTimes[f], flickerValues[f]);
+                }
+            } else if (preset.recipe === "glitch") {
+                var glitchAnim = _tbAnimator(layer, "Glitch Jitter");
+                var glitchPos = _tbAnimProp(glitchAnim, "Position");
+                var jitter = [
+                    [0, 0], [16, -6], [-14, 8], [9, 5], [-18, -5], [12, -8], [0, 0]
+                ];
+                for (var g = 0; g < jitter.length; g++) {
+                    glitchPos.setValueAtTime(t0 + (dur / (jitter.length - 1)) * g, jitter[g]);
+                }
+                var glitchTimes = [0, 0.1, 0.18, 0.3, 0.42, 0.55, 0.7, 0.85, 1];
+                var glitchValues = [0, 100, 40, 100, 15, 100, 65, 100, 100];
+                for (var gf = 0; gf < glitchTimes.length; gf++) {
+                    opacity.setValueAtTime(t0 + dur * glitchTimes[gf], glitchValues[gf]);
+                }
+            } else if (preset.recipe === "glowPulse") {
+                var pulseGlow = _tbGlow(layer, 45, 1.0);
+                if (pulseGlow) {
+                    try {
+                        var intensityProp = pulseGlow.property("Glow Intensity");
+                        intensityProp.setValueAtTime(t0, 0.5);
+                        intensityProp.setValueAtTime(t0 + dur * 0.5, 2.2);
+                        intensityProp.setValueAtTime(t1, 0.9);
+                    } catch (ePulse) {}
+                }
+                opacity.setValueAtTime(t0, 0);
+                opacity.setValueAtTime(t0 + dur * 0.4, 100);
+            } else if (preset.recipe === "extrude") {
+                for (var d = 6; d >= 1; d--) {
+                    var dup = layer.duplicate();
+                    dup.name = layer.name + "_DEPTH" + d;
+                    dup.moveToEnd();
+                    try {
+                        dup.position.setValue([
+                            comp.width / 2 + d * 4,
+                            comp.height / 2 + d * 4
+                        ]);
+                    } catch (eDupPos) {}
+                    try {
+                        var fill = dup.effect.addProperty("ADBE Fill");
+                        fill.property("Color").setValue([
+                            preset.color[0] * 0.3,
+                            preset.color[1] * 0.3,
+                            preset.color[2] * 0.3
+                        ]);
+                    } catch (eDupFill) {}
+                }
+                var extrudeAnim = _tbAnimator(layer, "Lift");
+                _tbEase(_tbAnimProp(extrudeAnim, "Position"), t0, [0, 40], t1, [0, 0], 0.5, 0.2);
+                opacity.setValueAtTime(t0, 0);
+                opacity.setValueAtTime(t0 + dur * 0.4, 100);
+            } else if (preset.recipe === "burn") {
+                _tbTurbulence(layer, preset.burnAmount || 20, 45);
+                var burnAnim = _tbAnimator(layer, "Heat Rise");
+                _tbEase(_tbAnimProp(burnAnim, "Scale"), t0, [94, 94], t1, [100, 100], 0.4, 0.2);
+                var burnGlow = _tbGlow(layer, 60, 1.7);
+                if (burnGlow) {
+                    try {
+                        burnGlow.property("Glow Color").setValue([1, 0.45, 0.1]);
+                    } catch (eBurnColor) {}
+                }
+                var burnTimes = [0, 0.18, 0.3, 0.5, 0.66, 0.84, 1];
+                var burnValues = [0, 100, 72, 100, 86, 100, 100];
+                for (var b = 0; b < burnTimes.length; b++) {
+                    opacity.setValueAtTime(t0 + dur * burnTimes[b], burnValues[b]);
+                }
+            } else if (preset.recipe === "wipeHot") {
+                try {
+                    var hotWipe = layer.effect.addProperty("ADBE Linear Wipe");
+                    var hotCompletion = hotWipe.property("Transition Completion");
+                    try { hotWipe.property("Feather").setValue(6); } catch (eHotFeather) {}
+                    try { hotWipe.property("Wipe Angle").setValue(90); } catch (eHotAngle) {}
+                    hotCompletion.setValueAtTime(t0, 100);
+                    hotCompletion.setValueAtTime(t1, 0);
+                } catch (eHotWipe) {}
+                var laserGlow = _tbGlow(layer, 55, 2.0);
+                if (laserGlow) {
+                    try {
+                        laserGlow.property("Glow Color").setValue([1, 0.55, 0.15]);
+                    } catch (eLaserColor) {}
+                }
+            } else if (preset.recipe === "glowShade") {
+                _tbBevel(layer, 2, 0.35);
+                var shadeGlow = _tbGlow(layer, 50, 1.5);
+                if (shadeGlow) {
+                    try {
+                        shadeGlow.property("Glow Color").setValue(preset.color);
+                    } catch (eShadeColor) {}
+                }
+                var shadeAnim = _tbAnimator(layer, "Settle");
+                _tbEase(_tbAnimProp(shadeAnim, "Scale"), t0, [92, 92], t1, [100, 100], 0.3, 0.2);
+                opacity.setValueAtTime(t0, 0);
+                opacity.setValueAtTime(t0 + dur * 0.45, 100);
+            } else if (preset.recipe === "dualShadow") {
+                try {
+                    var shadowA = layer.effect.addProperty("ADBE Drop Shadow");
+                    shadowA.property("Shadow Color").setValue([1, 0.1, 0.35]);
+                    shadowA.property("Distance").setValue(6);
+                    shadowA.property("Direction").setValue(135);
+                    shadowA.property("Softness").setValue(6);
+                } catch (eShadowA) {}
+                try {
+                    var shadowB = layer.effect.addProperty("ADBE Drop Shadow");
+                    shadowB.property("Shadow Color").setValue([0.1, 0.85, 1]);
+                    shadowB.property("Distance").setValue(6);
+                    shadowB.property("Direction").setValue(315);
+                    shadowB.property("Softness").setValue(6);
+                } catch (eShadowB) {}
+                opacity.setValueAtTime(t0, 0);
+                opacity.setValueAtTime(t0 + dur * 0.3, 100);
+            } else if (preset.recipe === "chrome") {
+                _tbFill(layer, [0.86, 0.9, 0.95]);
+                _tbBevel(layer, 5, 0.9);
+                _tbGlow(layer, 22, 0.7);
+                var chromeAnim = _tbAnimator(layer, "Angle Sweep");
+                _tbEase(_tbAnimProp(chromeAnim, "Rotation"), t0, -6, t1, 0, 0.3, 0.2);
+                opacity.setValueAtTime(t0, 0);
+                opacity.setValueAtTime(t0 + dur * 0.4, 100);
+            } else if (preset.recipe === "foil") {
+                var foilFill = _tbFill(layer, preset.color);
+                if (foilFill) {
+                    var hueShift = preset.hueShift || 0;
+                    try {
+                        foilFill.property("Color").expression =
+                            "hslToRgb(((" + hueShift + " + time * 90) % 360), 0.75, 0.62)";
+                    } catch (eFoilExpr) {}
+                }
+                _tbBevel(layer, 3, 0.6);
+                _tbGlow(layer, 30, 0.9);
+                opacity.setValueAtTime(t0, 0);
+                opacity.setValueAtTime(t0 + dur * 0.5, 100);
+            } else if (preset.recipe === "karaoke") {
+                var karaokeAnim = _tbAnimator(layer, "Karaoke Fill");
+                try {
+                    _tbAnimProp(karaokeAnim, "Fill Color").setValue(
+                        preset.highlight || [1, 0.55, 0.1]
+                    );
+                } catch (eKaraokeFill) {}
+                try {
+                    var karaokeSel = _tbRangeSelector(karaokeAnim, 2, 100);
+                    var karaokeEnd = karaokeSel.property("End");
+                    karaokeEnd.setValueAtTime(t0, 0);
+                    karaokeEnd.setValueAtTime(t1, 100);
+                } catch (eKaraokeSel) {}
+            } else if (preset.recipe === "beastCaption") {
+                var captionAnim = _tbAnimator(layer, "Word Pop");
+                var captionScale = _tbAnimProp(captionAnim, "Scale");
+                _tbEase(captionScale, t0, [0, 0], t0 + dur * 0.6, [112, 112], 0.7, 0.3);
+                try {
+                    captionScale.setValueAtTime(t1, [100, 100]);
+                } catch (eCaptionScale) {}
+                try {
+                    var captionSel = _tbRangeSelector(captionAnim, 2, 0);
+                    var captionAmount = captionSel.property("Advanced").property("Amount");
+                    captionAmount.setValueAtTime(t0, 0);
+                    captionAmount.setValueAtTime(t1, 100);
+                } catch (eCaptionSel) {}
+            } else if (preset.recipe === "flip") {
+                var flipAnim = _tbAnimator(layer, "Flip Up");
+                var flipScale = _tbAnimProp(flipAnim, "Scale");
+                _tbEase(flipScale, t0, [100, 0], t0 + dur * 0.6, [100, 108], 0.8, 0.3);
+                try {
+                    flipScale.setValueAtTime(t1, [100, 100]);
+                } catch (eFlipScale) {}
+                opacity.setValueAtTime(t0, 0);
+                opacity.setValueAtTime(t0 + dur * 0.3, 100);
+            } else if (preset.recipe === "stretch") {
+                var stretchAnim = _tbAnimator(layer, "Stretch");
+                var stretchScale = _tbAnimProp(stretchAnim, "Scale");
+                _tbEase(stretchScale, t0, [0, 100], t0 + dur * 0.6, [118, 100], 0.7, 0.3);
+                try {
+                    stretchScale.setValueAtTime(t1, [100, 100]);
+                } catch (eStretchScale) {}
+                opacity.setValueAtTime(t0, 0);
+                opacity.setValueAtTime(t0 + dur * 0.35, 100);
+            } else if (preset.recipe === "bounce") {
+                var bounceAnim = _tbAnimator(layer, "Bounce");
+                var bouncePos = _tbAnimProp(bounceAnim, "Position");
+                bouncePos.setValueAtTime(t0, [0, -140]);
+                bouncePos.setValueAtTime(t0 + dur * 0.45, [0, 22]);
+                bouncePos.setValueAtTime(t0 + dur * 0.72, [0, -9]);
+                bouncePos.setValueAtTime(t1, [0, 0]);
+                opacity.setValueAtTime(t0, 0);
+                opacity.setValueAtTime(t0 + dur * 0.25, 100);
+            } else if (preset.recipe === "wave") {
+                _tbWave(layer, 18, 80);
+                opacity.setValueAtTime(t0, 0);
+                opacity.setValueAtTime(t0 + dur * 0.5, 100);
+            } else if (preset.recipe === "vhs") {
+                var vhsAnim = _tbAnimator(layer, "Tape Wobble");
+                var vhsTrack = _tbAnimProp(vhsAnim, "Tracking Amount");
+                var vhsTimes = [0, 0.2, 0.32, 0.55, 0.75, 1];
+                var vhsTrackValues = [0, 14, -9, 7, -4, 0];
+                for (var v = 0; v < vhsTimes.length; v++) {
+                    vhsTrack.setValueAtTime(t0 + dur * vhsTimes[v], vhsTrackValues[v]);
+                }
+                var vhsGlow = _tbGlow(layer, 26, 1.0);
+                if (vhsGlow) {
+                    try {
+                        vhsGlow.property("Glow Color").setValue([1, 0.25, 0.35]);
+                    } catch (eVhsColor) {}
+                }
+                opacity.setValueAtTime(t0, 0);
+                opacity.setValueAtTime(t0 + dur * 0.2, 100);
+            } else if (preset.recipe === "crt") {
+                _tbBlinds(layer, 2);
+                _tbGlow(layer, 25, 1.1);
+                var crtTimes = [0, 0.2, 0.32, 0.55, 0.7, 1];
+                var crtValues = [0, 100, 66, 100, 88, 100];
+                for (var c = 0; c < crtTimes.length; c++) {
+                    opacity.setValueAtTime(t0 + dur * crtTimes[c], crtValues[c]);
+                }
+            } else if (preset.recipe === "echo") {
+                for (var e = 3; e >= 1; e--) {
+                    var trail = layer.duplicate();
+                    trail.name = layer.name + "_ECHO" + e;
+                    trail.moveToEnd();
+                    try {
+                        trail.startTime = layer.startTime - e * 0.07;
+                    } catch (eTrailStart) {}
+                    try {
+                        trail.opacity.setValue(e === 3 ? 25 : 55);
+                    } catch (eTrailOpacity) {}
+                    try {
+                        trail.motionBlur = true;
+                    } catch (eTrailBlur) {}
+                }
+                opacity.setValueAtTime(t0, 0);
+                opacity.setValueAtTime(t0 + dur * 0.4, 100);
+            } else {
+                opacity.setValueAtTime(t0, 0);
+                opacity.setValueAtTime(t1, 100);
+            }
+
+            app.endUndoGroup();
+            alert("Text preset added: " + preset.label);
+        } catch (err) {
+            app.endUndoGroup();
+            alert("Text bundle error: " + err.toString());
+        }
     }
 
     // =========================================================================

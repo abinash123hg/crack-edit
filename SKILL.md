@@ -15,6 +15,12 @@ High-Power mode is configured for 1080×1920 at 30 FPS. Student mode is 720×128
 
 Optional MediaPipe person masking and Faster-Whisper captions require requirements-pro.txt. The watermark, camera-mode, cutout, reframe and punch controls are connected to the active renderer and are reported in the render response.
 
+A companion After Effects panel ships in `tools/ae/`: a 50-preset CC pack with
+an Enhance Suite, and 54 native premium text presets (kinetic, cinematic,
+social, glitch, fire & burn, neon glow & shade, chrome/foil, karaoke captions,
+flip/stretch/wave, retro/echo). Those are After Effects tools only - the
+FFmpeg render path keeps its own eight drawtext templates.
+
 ## Niche presets
 
 Pass `style` (also accepted as `niche` or `preset`) to `/api/analyze`, `/api/render` or `/api/edit`:
