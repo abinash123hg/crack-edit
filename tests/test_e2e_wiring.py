@@ -139,13 +139,17 @@ class SyntheticClipE2E(unittest.TestCase):
                     float(camera_validation.get("max_rotation_seconds") or 0.0), 0.3, style
                 )
 
-                # Grade + text finish pass ran through the text-template builder
-                # (not the legacy drawtext fallback).
+                # Grade + text ran. On the Student profile the text stage uses
+                # the cheap drawtext path by design (the Pillow plate engine is
+                # opt-out there), so the engine is asserted rather than a single
+                # hard-coded non-fallback path.
                 finish = result.get("finish") or {}
                 self.assertTrue(finish.get("applied"), style)
                 self.assertTrue(finish.get("grade"), style)
                 self.assertTrue(finish.get("text"), style)
-                self.assertFalse(finish.get("fallback_text"), style)
+                self.assertIn(finish.get("text_engine"), {"pillow", "drawtext"}, style)
+                if finish.get("text_engine") == "drawtext":
+                    self.assertTrue(finish.get("fallback_text"), style)
 
                 # Real audio mastering (ducking chain + SFX + two-pass loudness).
                 mix = mix_audio_tracks(
@@ -302,7 +306,12 @@ class ApiRenderPathE2E(unittest.TestCase):
         self.assertTrue(performance["finish"]["applied"])
         self.assertTrue(performance["finish"]["grade"])
         self.assertTrue(performance["finish"]["text"])
-        self.assertFalse(performance["finish"]["fallback_text"])
+        # The engine depends on the profile: Student keeps the drawtext fallback.
+        self.assertIn(
+            performance["finish"].get("text_engine"), {"pillow", "drawtext"}
+        )
+        if performance["finish"].get("text_engine") == "drawtext":
+            self.assertTrue(performance["finish"]["fallback_text"])
         # Item 2: the plan.speed_ramp was applied, with the frontend easing.
         self.assertTrue(performance["speed_ramp"]["enabled"])
         self.assertEqual(performance["speed_ramp"]["easing"], "bezier")
@@ -388,10 +397,13 @@ class TextFallbackTests(unittest.TestCase):
             "text_template": "royal_gold",
             "text_placement": "center_3d",
             "enable_grade": False,
+            # Force the plain-text path: the premium Pillow engine is the
+            # default now, so a fallback test must ask for drawtext explicitly.
+            "text_engine": "drawtext",
         }
         with mock.patch.object(render, "build_text_filtergraph", None), \
                 mock.patch.object(render, "check_text_layout", None):
-            graph, info = render._build_finish_graph(plan, 1920, 4.0)
+            graph, info, _inputs = render._build_finish_graph(plan, 1920, 4.0)
         self.assertIn("drawtext=", graph)
         self.assertTrue(info["text"])
         self.assertTrue(info["fallback_text"])

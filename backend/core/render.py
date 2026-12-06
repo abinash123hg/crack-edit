@@ -396,6 +396,149 @@ def _text_inner_filter(plan: dict[str, Any], height: int, duration: float) -> st
     )
 
 
+#: Legacy ``text_template`` ids mapped onto the premium plate styles.
+_TEMPLATE_STYLE_MAP = {
+    "royal_gold": "gold_luxe",
+    "serif_gold": "gold_luxe",
+    "3d_extrude_fly": "chrome",
+    "neon_saber": "neon_tube",
+    "glass_card": "editorial",
+    "editorial_serif": "editorial",
+    "kinetic_bounce": "impact",
+    "decode_typewriter": "glitch",
+    "behind_mask": "minimal",
+}
+
+
+def _text_style_for_plan(plan: dict[str, Any]) -> str:
+    """Resolve ``text_style`` (new) or map the legacy ``text_template``."""
+    from .text_engine import TEXT_STYLES
+
+    explicit = str(plan.get("text_style") or "").strip().lower()
+    if explicit in TEXT_STYLES:
+        return explicit
+    template = str(plan.get("text_template") or "").strip().lower()
+    return _TEMPLATE_STYLE_MAP.get(template, "gold_luxe")
+
+
+def _build_text_stage(
+    plan: dict[str, Any],
+    *,
+    width: int,
+    height: int,
+    duration: float,
+    fps: int,
+    workdir: Path,
+    in_label: str,
+    out_label: str,
+    input_index: int,
+    profile: dict[str, Any] | None = None,
+) -> tuple[str, list[list[str]], dict[str, Any]]:
+    """Build the title layer as Pillow plates, with a drawtext fallback.
+
+    Returns ``(graph, extra_inputs, info)``. ``graph`` is a complete labelled
+    graph fragment that reads ``in_label`` and the plate sequence and writes
+    ``out_label``. When the plate engine is unavailable (no Pillow, no font,
+    Student profile) this falls back to the original drawtext chain and says so
+    in ``info["engine"]``.
+    """
+    text = str(plan.get("video_text") or plan.get("title") or "").strip()[:90]
+    if not text:
+        return "", [], {"engine": "none"}
+
+    from .text_engine import plan_text_engine, render_text_frames
+
+    decision = plan_text_engine(profile, str(plan.get("text_engine") or "auto"))
+    info: dict[str, Any] = dict(decision)
+
+    if decision["engine"] == "pillow":
+        try:
+            plate = render_text_frames(
+                text=text,
+                style=_text_style_for_plan(plan),
+                width=width,
+                height=height,
+                fps=fps,
+                duration=float(duration),
+                workdir=workdir,
+                font_size=plan.get("text_font_size"),
+                beats=[
+                    float(value)
+                    for value in (plan.get("beat_times") or plan.get("beat_cuts") or [])
+                    if isinstance(value, (int, float))
+                ],
+                sync_to_beats=bool(plan.get("sync_text_to_beats", True)),
+                animation=plan.get("text_animation"),
+            )
+            hold = max(0.0, float(duration) - plate["count"] / plate["fps"])
+            graph = (
+                f"[{in_label}]format=yuv420p[tx_base];"
+                f"[{input_index}:v]format=rgba,"
+                f"tpad=stop_mode=clone:stop_duration={hold:.3f}[tx_plate];"
+                f"[tx_base][tx_plate]overlay=x=0:y=0:format=auto,"
+                f"format=yuv420p[{out_label}]"
+            )
+            inputs = [[
+                "-framerate", str(plate["fps"]),
+                "-start_number", "0",
+                "-i", str(Path(plate["frames_dir"]) / "%04d.png"),
+            ]]
+            info.update(plate)
+            info["engine"] = "pillow"
+            info["fallback_text"] = False
+            return graph, inputs, info
+        except Exception as exc:
+            info["error"] = str(exc)[:300]
+
+    inner = _text_inner_filter(plan, height, duration)
+    if not inner:
+        return "", [], info
+    info["engine"] = "drawtext"
+    info["fallback_text"] = True
+    return f"[{in_label}]{inner}[{out_label}]", [], info
+
+
+def _build_layer_stage(
+    plan: dict[str, Any],
+    *,
+    width: int,
+    height: int,
+    fps: int,
+    duration: float,
+    workdir: Path,
+    in_label: str,
+    out_label: str,
+    input_index: int,
+) -> tuple[str, list[list[str]], dict[str, Any]]:
+    """Composite ``plan["layers"]`` with blend modes and track mattes.
+
+    Asset paths are resolved through :func:`_safe_asset`, so a layer can only
+    read a file inside the job folder. A broken layer is reported instead of
+    failing the export.
+    """
+    from .layers import build_layer_stack_stage
+
+    try:
+        return build_layer_stack_stage(
+            plan,
+            width=width,
+            height=height,
+            fps=fps,
+            duration=duration,
+            resolve=lambda value: _safe_asset(value, workdir),
+            in_label=in_label,
+            out_label=out_label,
+            input_index=input_index,
+        )
+    except Exception as exc:
+        return "", [], {
+            "applied": [],
+            "skipped": [{"layers": str(exc)[:200]}],
+            "layers": 0,
+            "error": str(exc)[:200],
+        }
+
+
 def _grade_filter_for_plan(plan: dict[str, Any]) -> str:
     """CC preset + Enhance Suite when the plan carries one, else the niche look."""
     cc = plan.get("cc") or {}
@@ -421,9 +564,23 @@ def _grade_filter_for_plan(plan: dict[str, Any]) -> str:
     )
 
 
-def _build_finish_graph(plan: dict[str, Any], height: int, duration: float) -> tuple[str, dict[str, Any]]:
-    """Grade + text finish pass graph with per-step fallbacks."""
+def _build_finish_graph(
+    plan: dict[str, Any],
+    height: int,
+    duration: float,
+    *,
+    width: int | None = None,
+    fps: int = 30,
+    workdir: Path | None = None,
+    profile: dict[str, Any] | None = None,
+) -> tuple[str, dict[str, Any], list[list[str]]]:
+    """Grade + text finish pass graph with per-step fallbacks.
+
+    Returns ``(graph, info, extra_inputs)``; the text plate sequence is an
+    extra input when the premium engine ran.
+    """
     parts: list[str] = []
+    extra_inputs: list[list[str]] = []
     info: dict[str, Any] = {"grade": False, "text": False, "fallback_text": False}
     grade = ""
     if plan.get("enable_grade", True):
@@ -433,20 +590,37 @@ def _build_finish_graph(plan: dict[str, Any], height: int, duration: float) -> t
             info["cc_preset"] = (plan.get("cc") or {}).get("preset")
         except Exception:
             grade = ""
-    text_filter = _text_inner_filter(plan, height, duration)
-    if text_filter:
-        info["text"] = True
-        info["fallback_text"] = build_text_filtergraph is None or "drawtext=" in text_filter and "fontsize=h*" not in text_filter
+    base = "[0:v]"
     if grade:
         parts.append(f"[0:v]{grade}[vgrade]")
         base = "[vgrade]"
-    else:
-        base = "[0:v]"
-    if text_filter:
-        parts.append(f"{base}{text_filter}[vout]")
+
+    text_graph, text_inputs, text_info = _build_text_stage(
+        plan,
+        width=int(width or 1080),
+        height=height,
+        duration=duration,
+        fps=fps,
+        workdir=Path(workdir or "."),
+        in_label=base.strip("[]"),
+        out_label="vtext",
+        input_index=1,
+        profile=profile,
+    )
+    info["text"] = text_info.get("engine") not in (None, "none")
+    info["fallback_text"] = bool(text_info.get("fallback_text"))
+    info["text_engine"] = text_info.get("engine")
+    info["text_style"] = text_info.get("style")
+    info["text_frames"] = text_info.get("count")
+    if text_info.get("error"):
+        info["text_error"] = text_info["error"]
+    if text_graph:
+        parts.append(text_graph)
+        extra_inputs.extend(text_inputs)
+        parts.append("[vtext]null[vout]")
     else:
         parts.append(f"{base}null[vout]")
-    return ";".join(parts), info
+    return ";".join(parts), info, extra_inputs
 
 
 def _apply_finish_pass(
@@ -458,15 +632,20 @@ def _apply_finish_pass(
     fps: int,
     preset: str,
     crf: int,
+    width: int | None = None,
 ) -> dict[str, Any]:
     """Render the grade + text pass; never fail the whole export."""
-    graph, info = _build_finish_graph(plan, height, duration)
+    graph, info, extra_inputs = _build_finish_graph(
+        plan, height, duration, width=width, fps=fps, workdir=output.parent
+    )
     if not info.get("grade") and not info.get("text"):
         return info
     temp = output.with_name(output.stem + ".finish.mp4")
+    extra_args = [part for group in extra_inputs for part in group]
     cmd = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
         "-i", str(output),
+        *extra_args,
         "-filter_complex", graph,
         "-map", "[vout]", "-map", "0:a?",
         "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
@@ -810,6 +989,7 @@ def _build_master_finish_graph(
     in_label: str = "0:v",
     out_label: str = "vout",
     input_offset: int = 0,
+    profile: dict[str, Any] | None = None,
 ) -> tuple[str, list[list[str]], dict[str, Any]]:
     """VFX → depth → grade → composite → text → watermark in one graph."""
     parts: list[str] = []
@@ -842,6 +1022,26 @@ def _build_master_finish_graph(
         parts.append(f"[{current}]{grade}[stage_grade]")
         current = "stage_grade"
 
+    layer_graph, layer_inputs, layer_info = _build_layer_stage(
+        plan,
+        width=width,
+        height=height,
+        fps=fps,
+        duration=duration,
+        workdir=workdir,
+        in_label=current,
+        out_label="stage_layers",
+        input_index=input_offset + len(inputs),
+    )
+    if layer_graph:
+        parts.append(layer_graph)
+        inputs.extend(layer_inputs)
+        overlay_effects.extend(
+            f"layer:{item.get('mode')}" for item in layer_info.get("applied", [])
+        )
+        current = "stage_layers"
+    skipped.extend(layer_info.get("skipped") or [])
+
     graph, extra, applied, notes = _build_fx_graph(
         plan, _FX_COMPOSITE_GROUP,
         width=width, height=height, fps=fps, duration=duration, workdir=workdir,
@@ -855,9 +1055,21 @@ def _build_master_finish_graph(
         overlay_effects.extend(applied)
         current = "stage_composite"
 
-    text_filter = _text_inner_filter(plan, height, duration)
-    if text_filter:
-        parts.append(f"[{current}]{text_filter}[stage_text]")
+    text_graph, text_inputs, text_info = _build_text_stage(
+        plan,
+        width=width,
+        height=height,
+        duration=duration,
+        fps=fps,
+        workdir=workdir,
+        in_label=current,
+        out_label="stage_text",
+        input_index=input_offset + len(inputs),
+        profile=profile,
+    )
+    if text_graph:
+        parts.append(text_graph)
+        inputs.extend(text_inputs)
         current = "stage_text"
 
     graph, extra, applied, notes = _build_fx_graph(
@@ -875,15 +1087,19 @@ def _build_master_finish_graph(
 
     info: dict[str, Any] = {
         "applied": bool(parts),
+        "layers": layer_info,
         "visual": {"applied": bool(visual_effects), "effects": visual_effects, "skipped": []},
         "overlay": {"applied": bool(overlay_effects), "effects": overlay_effects, "skipped": []},
         "skipped": skipped,
         "finish": {
             "grade": bool(grade),
-            "text": bool(text_filter),
-            "fallback_text": bool(text_filter)
-            and "drawtext=" in text_filter
-            and "fontsize=h*" not in text_filter,
+            "text": text_info.get("engine") not in (None, "none"),
+            "text_engine": text_info.get("engine"),
+            "text_style": text_info.get("style"),
+            "text_animation": text_info.get("animation"),
+            "text_frames": text_info.get("count"),
+            "text_error": text_info.get("error"),
+            "fallback_text": bool(text_info.get("fallback_text")),
             "applied": False,
         },
     }
@@ -1113,6 +1329,7 @@ def _build_single_pass(
         in_label=current,
         out_label="vfinal",
         input_offset=1 if audio_present else 0,
+        profile=profile,
     )
     if finish_graph:
         parts.append(finish_graph)

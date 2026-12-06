@@ -215,6 +215,10 @@ def adjustment_layer(params: Mapping[str, Any] | None = None) -> str:
 
     Params: ``effect`` (FFmpeg filter chain string, e.g. ``"eq=contrast=1.1"``),
     ``top_label`` (optional overlay input), ``in_label``, ``out_label``.
+
+    Time range: pass ``start`` and ``end`` (seconds) **and** ``duration`` to
+    restrict the effect to that window (AE adjustment layer over a range).
+    Without them the effect runs for the whole clip, as before.
     """
     p = coerce_params(params)
     in_label = str(p.get("in_label") or "0:v").strip("[]")
@@ -222,6 +226,19 @@ def adjustment_layer(params: Mapping[str, Any] | None = None) -> str:
     effect = str(p.get("effect") or "null")
     if any(ch in effect for ch in ";[]"):
         raise FilterError("adjustment_layer effect must be a plain filter chain.")
+    if p.get("duration") is not None and (
+        p.get("start") is not None or p.get("end") is not None
+    ):
+        from .layers import adjustment_layer_range
+
+        return adjustment_layer_range(
+            effect=effect,
+            duration=float(p["duration"]),
+            start=float(p.get("start") or 0.0),
+            end=p.get("end"),
+            in_label=in_label,
+            out_label=out_label,
+        )
     parts = [segment(in_label, [effect], "adj_base")]
     top = p.get("top_label")
     if top:

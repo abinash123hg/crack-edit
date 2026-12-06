@@ -997,6 +997,19 @@ def validate_edit_plan(plan: dict[str, Any], source_duration: float) -> dict[str
         else:
             speed_ramp = {"enabled": False, "keyframes": []}
 
+    # Overlay layer stack (blend modes / track mattes). Paths are only checked
+    # for shape here; the renderer confines them to the job folder.
+    if "layers" in plan:
+        from .layers import clean_layers as _clean_layers
+
+        cleaned_layers = _clean_layers(plan.get("layers"))
+        if cleaned_layers:
+            plan_layers = cleaned_layers
+        else:
+            plan_layers = None
+    else:
+        plan_layers = None
+
     # Tier-1 quality controls for the speed ramp (optical flow engine and the
     # shutter used by the motion-blur stage). Validated here so a typo fails with
     # a clear message instead of silently rendering an expensive chain.
@@ -1027,6 +1040,10 @@ def validate_edit_plan(plan: dict[str, Any], source_duration: float) -> dict[str
         clean.pop("speed_ramp_quality", None)
     if clean_shutter is not None:
         clean["shutter_angle"] = clean_shutter
+    if plan_layers:
+        clean["layers"] = plan_layers
+    else:
+        clean.pop("layers", None)
     clean["speed_ramp"] = speed_ramp
     clean["duration"] = round(duration, 3)
     clean["transition"] = transition

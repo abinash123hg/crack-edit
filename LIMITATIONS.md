@@ -23,7 +23,8 @@ This document describes the implementation that is currently connected to the ac
 | Camera-style motion | Prompt-selected zoom/punch/whip-style motion paths are available; the separate UI camera-mode selector is not connected. |
 | Keyframe speed ramp | Prompt-triggered smoothstep keyframes are applied by the active FFmpeg timestamp-remapping pass. |
 | Audio finishing | Supports source audio, uploaded music, optional voiceover, ducking, loudness normalization and limiting. |
-| Typography | Eight FFmpeg drawtext templates; Kinetic Pop and Cyber Decode support per-word timing. |
+| Typography | Pillow-rendered plate titles with 11 premium styles and 11 per-glyph animations (beat-locked optional); `drawtext` templates remain as the Student fallback. |
+| Compositing | Layer stack with blend modes, track mattes (alpha/luma) and time-ranged adjustment layers, on top of the single-pass graph. |
 | Person masking | Optional MediaPipe Selfie Segmentation + OpenCV compositing for text-behind-subject. |
 | Auto captions | Optional Faster-Whisper local transcription and subtitle burn-in. |
 | Export quality check | Reports stream presence, codecs, duration and portrait dimensions. |
@@ -68,7 +69,18 @@ These optional packages can increase installation size, memory use and processin
 - Motion blur is a shutter-angle integral over sub-frame samples at 4x by default. With whole-frame samples only (no `minterpolate`), a shutter shorter than one frame interval over-blurs rather than producing a physically correct partial exposure.
 - Grading tone curves are master-only. There is no per-channel curve editor, no 3D LUT generation, no colour-managed pipeline (Rec.709 only) and secondary correction is limited to four families (`skin`, `sky`, `foliage`, `neon`). A supplied `.cube` is applied at full strength only.
 - MediaPipe Selfie Segmentation is a person-mask approximation. Hair, motion blur, occlusion, multiple people and fast movement can produce mask artifacts.
-- Typography called “3D” uses layered 2D FFmpeg drawing; it is not Cinema 4D, a 3D camera, or true geometry extrusion.
+- Titles are rendered by Pillow into a transparent plate sequence
+  (`backend/core/text_engine.py`): gradient fill, stroke, soft shadow, glow and
+  per-glyph transform are real pixels, but the layer is baked. It is not a text
+  engine with live type, per-glyph 3D geometry, variable fonts or transcription-
+  synced karaoke. Student/Ultra Low-RAM profiles fall back to `drawtext`, which
+  is flat by comparison.
+- The layer stack (`backend/core/layers.py`) supports up to 6 overlay assets,
+  `overlay`/`blend` modes, per-layer opacity, `cover`/`contain` fit, time
+  windows and alpha/luma track mattes. Blend modes are RGB-only, so a matted
+  layer uses `overlay` rather than a blend, adjustment-layer ranges end in hard
+  cuts, and there is no nesting, no per-layer animation curves and no rotoscoped
+  matte. Assets must live inside the job folder.
 - FFmpeg overlays and transitions are preset/filter-based. They do not reproduce paid After Effects plugins such as Saber, Deep Glow, Trapcode or Twitch.
 - Instagram/TikTok may recompress the exported file.
 - A successful quality-check report verifies technical properties; it does not judge visual quality or creative storytelling.

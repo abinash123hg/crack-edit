@@ -210,6 +210,40 @@ secondary correction (`cc.secondary`: `skin`, `sky`, `foliage`, `neon` via
 before the numeric grade) are carried through plan validation. Each pass is
 skipped cleanly when the local FFmpeg lacks that filter.
 
+### Premium text engine
+
+`backend/core/text_engine.py` renders titles with Pillow instead of `drawtext`.
+Each glyph gets a gradient fill, stroke, soft shadow and glow, then is
+transformed per frame (position, scale, rotation, opacity, tracking, blur) onto a
+transparent RGBA plate. Plates are emitted as a PNG sequence and composited with
+one `overlay`, so the export is still a single encode.
+
+- 11 styles: gold luxe, neon tube, chrome, fire burn, glitch, karaoke caption,
+  impact, editorial, gradient sunset, holographic, minimal.
+- 11 animations: pop, slam, tracking, fade up, blur in, typewriter, karaoke,
+  glitch, wave, flip, burn. Beat-locked when `beat_times` are present.
+- Plan keys: `text_style`, `text_engine` (`auto`/`pillow`/`drawtext`),
+  `text_animation`, `text_font_size`, plus the existing `text_template`
+  (legacy ids are mapped onto the nearest premium style).
+- Student / Ultra Low-RAM use `drawtext` by default; `text_engine="pillow"`
+  overrides that.
+- Only the reveal plus ~3 s of hold are rasterised (max 240 frames); the last
+  plate is cloned with `tpad` for the rest of the clip.
+
+### Layer stack
+
+`backend/core/layers.py` adds the compositing the single chain lacked:
+
+- `plan["layers"]`: up to 6 overlay assets, each with `mode` (FFmpeg blend
+  modes), `opacity`, `start`/`end`, `fit` (`cover`/`contain`) and an optional
+  `matte` + `matte_mode` (`alpha`/`luma`) for a real track matte.
+- Assets are resolved with the renderer's `_safe_asset`, so a plan can only read
+  files inside the job folder; anything else is reported in
+  `performance.fx.skipped` instead of failing the render.
+- `absolute` adjustment layers: `composite.adjustment_layer` accepts `start`,
+  `end` and `duration` and splits the timeline into before/during/after slices,
+  so a grade can affect only that window.
+
 ### Honest limits
 
 - Optical flow cannot invent occluded detail: fast crossings, hands over a
