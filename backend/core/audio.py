@@ -41,6 +41,111 @@ N_FFT = 1024
 HOP = 256
 BASS_LOW_HZ = 20.0
 BASS_HIGH_HZ = 150.0
+ONSET_THRESHOLD_DEFAULT = 1.15
+GRID_INLIER_TOLERANCE = 0.03   # 30 ms: frame-accurate at 30 fps
+
+
+def clamp_threshold(value: Any) -> float:
+    """Keep an onset threshold usable instead of silently overriding it."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return ONSET_THRESHOLD_DEFAULT
+    if not math.isfinite(number):
+        return ONSET_THRESHOLD_DEFAULT
+    return max(0.4, min(4.0, number))
+
+
+# ---------------------------------------------------------------------------
+# Drop detection + energy-delta onset picker
+# ---------------------------------------------------------------------------
+
+def _rms(values: list[float]) -> float:
+    """Root-mean-square of a list of floats."""
+    if not values:
+        return 0.0
+    return math.sqrt(sum(v * v for v in values) / len(values))
+
+
+def detect_drop(
+    path: Path,
+    duration: float,
+    *,
+    sample_rate: int = 22050,
+    rms_gap: float = 0.15,
+    rms_factor: float = 2.5,
+    window_ms: int = 1000,
+) -> float | None:
+    """Detect the 'drop' in a clip: the largest sustained RMS jump.
+
+    Scans the audio RMS in 1s windows.  The 'drop' is the window whose RMS
+    is at least rms_factor times the median RMS of all preceding windows.
+    Returns the timestamp (seconds) of the window start, or None.
+    """
+    from .media import _decode_pcm_mono
+    samples, sr = _decode_pcm_mono(path, sample_rate=sample_rate, max_seconds=duration)
+    duration = min(float(duration), len(samples) / sr) if samples else float(duration)
+    if duration < 1.0:
+        return None
+    win_size = max(1, int(sr * window_ms / 1000.0))
+    step = max(1, int(sr * rms_gap))
+    rms_vals: list[float] = []
+    for i in range(0, len(samples) - win_size, step):
+        chunk = samples[i : i + win_size]
+        rms_vals.append(_rms([x for x in chunk]))
+    if len(rms_vals) < 3:
+        return None
+    best_drop: float | None = None
+    best_strength = 0.0
+    for i in range(1, len(rms_vals)):
+        earlier = rms_vals[:i]
+        if not earlier:
+            continue
+        median_earlier = _rms(earlier)
+        if median_earlier > 0 and rms_vals[i] >= rms_factor * median_earlier:
+            strength = rms_vals[i] / median_earlier
+            if strength > best_strength:
+                best_strength = strength
+                t = (i * step + win_size / 2.0) / sr
+                best_drop = round(t, 3)
+    return best_drop
+
+
+def detect_onsets_energy_delta(
+    path: Path,
+    duration: float,
+    *,
+    sample_rate: int = 22050,
+    gap: float = 0.15,
+) -> list[float]:
+    """Detect onsets using an energy-delta peak picker (min gap 0.15s)."""
+    from .media import _decode_pcm_mono
+    samples, sr = _decode_pcm_mono(path, sample_rate=sample_rate, max_seconds=duration)
+    duration = min(float(duration), len(samples) / sr) if samples else float(duration)
+    if duration < gap:
+        return []
+    frame = max(1, int(sr * 0.02))
+    energies: list[float] = []
+    for i in range(0, len(samples) - frame, frame):
+        chunk = samples[i : i + frame]
+        rms = math.sqrt(sum(x * x for x in chunk) / len(chunk))
+        energies.append(rms)
+    if len(energies) < 3:
+        return []
+    out: list[float] = []
+    last = -1e9
+    for i in range(1, len(energies)):
+        background = energies[:i]
+        if not background:
+            continue
+        bg_mean = sum(background) / len(background)
+        delta = energies[i] - bg_mean
+        if delta > max(gap, 0.05) and energies[i] > energies[i - 1]:
+            t = i * frame / sr
+            if t - last >= gap:
+                out.append(round(t, 3))
+                last = t
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -99,7 +204,9 @@ def _spectral_flux_onsets(pcm: Sequence[float], sample_rate: int, threshold: flo
         return []
     median = float(np.median(flux))
     spread = float(np.std(flux))
-    adaptive = median + max(threshold, 1.15) * max(spread, 1e-6)
+    # The caller's ``threshold`` is a real multiplier; the old ``max(threshold,
+    # 1.15)`` floor silently ignored every value below 1.15.
+    adaptive = median + clamp_threshold(threshold) * max(spread, 1e-6)
     times: list[float] = []
     last = -1e9
     min_gap = 0.12
@@ -192,6 +299,188 @@ def _tempo_from_beats(beats: Sequence[float]) -> float | None:
     return float(round(bpm))
 
 
+def apply_lead(beats: Sequence[float], lead_ms: float = LEAD_MS) -> list[float]:
+    """Shift beats so a cut lands on the frame where the transient is audible."""
+    lead_s = float(lead_ms) / 1000.0
+    return [round(max(0.0, float(beat) + lead_s), 3) for beat in beats]
+
+
+def _grid_distance(value: float, phase: float, step: float) -> float:
+    residual = (value - phase) % step
+    return min(residual, step - residual)
+
+
+def _lock_phase(points: Sequence[float], step: float, tolerance: float) -> float:
+    """Pick the phase that puts the most anchors on the grid."""
+    best_phase, best_score = 0.0, -1
+    for candidate in list(points)[:16]:
+        phase = float(candidate) % step
+        score = sum(
+            1 for point in points
+            if _grid_distance(float(point), phase, step) <= tolerance
+        )
+        if score > best_score:
+            best_phase, best_score = phase, score
+    return round(best_phase, 3)
+
+
+def _refine_grid(
+    points: Sequence[float], step: float, phase: float, tolerance: float
+) -> tuple[float, float]:
+    """Least-squares fit of step/phase over the anchors that agree with it.
+
+    A median interval is quantised to the detector's frame hop (11 ms here),
+    which costs ~2 BPM on an 8 s clip and pushes the last cut most of a beat
+    off.  Fitting over every inlier recovers the real tempo.
+    """
+    inliers = [
+        float(point) for point in points
+        if _grid_distance(float(point), phase, step) <= tolerance
+    ]
+    if len(inliers) < 3:
+        return step, phase
+    indices = [round((point - phase) / step) for point in inliers]
+    count = len(inliers)
+    mean_x = sum(indices) / count
+    mean_y = sum(inliers) / count
+    denominator = sum((index - mean_x) ** 2 for index in indices)
+    if denominator <= 0:
+        return step, phase
+    slope = sum(
+        (index - mean_x) * (point - mean_y)
+        for index, point in zip(indices, inliers)
+    ) / denominator
+    if not (0.5 * step <= slope <= 1.5 * step):
+        return step, phase
+    intercept = mean_y - slope * mean_x
+    return slope, max(0.0, intercept)
+
+
+def build_beat_grid(
+    beats: Sequence[float],
+    duration: float,
+    *,
+    bpm: float | None = None,
+    tolerance: float = GRID_INLIER_TOLERANCE,
+    anchors: Sequence[float] | None = None,
+) -> dict[str, Any]:
+    """Quantise detected beats into a uniform tempo grid (BPM + phase).
+
+    Raw onsets drift with the arrangement, so a cut snapped to an onset can sit
+    up to a 16th note away from the beat the viewer hears.  This grid keeps the
+    measured tempo, anchors its phase on the first beat and reports how much of
+    the track actually agrees with it.
+    """
+    duration = max(0.1, float(duration))
+    points = sorted({
+        round(float(beat), 3)
+        for beat in beats
+        if 0.0 <= float(beat) <= duration + 1e-6
+    })
+    intervals = [
+        b - a for a, b in zip(points, points[1:]) if 0.2 <= b - a <= 2.0
+    ]
+    # Bass hits are the kick; on a four-on-the-floor track they are far more
+    # reliable than a full-band onset list that also contains hats and fills.
+    anchor_points = sorted({
+        round(float(anchor), 3)
+        for anchor in (anchors or [])
+        if 0.0 <= float(anchor) <= duration + 1e-6
+    })
+    fit_points = anchor_points if len(anchor_points) >= 3 else points
+
+    def _regular_step(values: Sequence[float]) -> float:
+        gaps = [
+            b - a for a, b in zip(values, values[1:]) if 0.2 <= b - a <= 2.0
+        ]
+        if not gaps:
+            return 0.0
+        median_gap = statistics.median(gaps)
+        if len(values) >= 3 and median_gap > 0 and statistics.pstdev(gaps) <= 0.25 * median_gap:
+            # Exact slope across all anchors: no hop quantisation error.
+            return (float(values[-1]) - float(values[0])) / (len(values) - 1)
+        return median_gap
+
+    if bpm and float(bpm) > 0:
+        step = 60.0 / float(bpm)
+    else:
+        candidates = [
+            candidate for candidate in (
+                _regular_step(anchor_points), _regular_step(points)
+            ) if candidate > 0
+        ]
+        if not candidates:
+            step = 0.0
+        else:
+            def _coverage(candidate: float) -> tuple[int, float]:
+                phase = _lock_phase(fit_points or points, candidate, tolerance)
+                hits = sum(
+                    1 for point in fit_points or points
+                    if _grid_distance(float(point), phase, candidate) <= tolerance
+                )
+                # More beats explained wins; on a tie the finer grid wins, so a
+                # half-time kick pattern does not halve the edit's tempo.
+                return (hits, -candidate)
+
+            step = max(candidates, key=_coverage)
+    empty = {
+        "bpm": None, "phase": 0.0, "step": 0.0, "beats": [], "downbeats": [],
+        "bars": 0, "confidence": 0.0, "variation": 0.0, "source": "none",
+        "duration": round(duration, 3),
+    }
+    if step <= 0:
+        return empty
+
+    tempo = 60.0 / step
+    while tempo < 60.0:
+        tempo *= 2.0
+    while tempo > 180.0:
+        tempo /= 2.0
+    step = 60.0 / tempo
+    phase = _lock_phase(fit_points, step, tolerance) if fit_points else 0.0
+    step, phase = _refine_grid(fit_points, step, phase, tolerance)
+    bpm_value = int(round(60.0 / step))
+
+    count = int(math.floor((duration - phase) / step + 1e-6)) + 1
+    grid: list[float] = [
+        round(phase + index * step, 3) for index in range(max(0, count))
+    ]
+
+    evidence = sorted(set(points) | set(anchor_points))
+    if evidence and grid:
+        inliers = sum(
+            1 for beat in evidence
+            if min(abs(beat - point) for point in grid) <= tolerance
+        )
+        inlier_ratio = inliers / len(evidence)
+    else:
+        inlier_ratio = 0.0
+    if len(intervals) >= 2 and statistics.median(intervals) > 0:
+        stability = max(
+            0.0,
+            min(1.0, 1.0 - statistics.pstdev(intervals) / statistics.median(intervals)),
+        )
+    else:
+        stability = 1.0 if points else 0.0
+    confidence = round(0.6 * inlier_ratio + 0.4 * stability, 2)
+    variation = round(
+        statistics.pstdev(intervals) / step, 3
+    ) if len(intervals) >= 2 else 0.0
+    downbeats = grid[::4]
+    return {
+        "bpm": bpm_value,
+        "phase": phase,
+        "step": round(step, 4),
+        "beats": grid,
+        "downbeats": downbeats,
+        "bars": len(downbeats),
+        "confidence": confidence,
+        "variation": variation,
+        "source": "detected",
+        "duration": round(duration, 3),
+    }
+
+
 def analyze_beats(
     path: Path,
     duration: float,
@@ -239,44 +528,46 @@ def analyze_beats(
             bpm = int(round(tempo_value)) if tempo_value > 0 else _tempo_from_beats(beats)
             if bpm is None:
                 bpm = _tempo_from_beats(beats)
-            confidence = round(min(1.0, len(beats) / 20.0), 2)
+            beats = apply_lead(beats, LEAD_MS)
+            bass_hits = apply_lead(
+                [b for b in bass_hits if b <= duration], LEAD_MS
+            )
+            grid = build_beat_grid(
+                beats, duration, bpm=bpm, anchors=bass_hits
+            )
+            if grid["bpm"] is not None:
+                bpm = grid["bpm"]
             return {
                 "beats": beats,
                 "bpm": bpm,
-                "confidence": confidence,
+                "confidence": grid["confidence"],
                 "bass_hits": [b for b in bass_hits if b <= duration],
                 "method": "librosa",
-                "lead_ms": -35.0,
+                "lead_ms": LEAD_MS,
                 "duration": round(duration, 3),
+                "grid": grid,
+                "grid_bpm": grid["bpm"],
             }
         except Exception as exc:  # pragma: no cover - depends on optional lib
             print(f"Librosa analysis failed ({exc}), using numpy fallback")
 
     onset_times = _spectral_flux_onsets(samples, sr)
-    bass_hit_times = _bass_energy_timestamps(samples, sr)
-    bpm = _tempo_from_beats(onset_times)
-
-    intervals = [
-        onset_times[i] - onset_times[i - 1]
-        for i in range(1, len(onset_times))
-        if 0.30 <= onset_times[i] - onset_times[i - 1] <= 1.50
-    ]
-    if intervals and statistics.mean(intervals) > 0:
-        confidence = round(max(0.0, min(1.0, 1.0 - statistics.pstdev(intervals) / statistics.mean(intervals))), 2)
-    else:
-        confidence = 0.0
-
-    lead_ms = -35.0
-    lead_s = lead_ms / 1000.0
-    shifted = [round(max(0.0, b + lead_s), 3) for b in onset_times]
+    bass_hit_times = apply_lead(_bass_energy_timestamps(samples, sr), LEAD_MS)
+    shifted = apply_lead(onset_times, LEAD_MS)
+    bpm = _tempo_from_beats(shifted)
+    grid = build_beat_grid(shifted, duration, bpm=bpm, anchors=bass_hit_times)
+    if grid["bpm"] is not None:
+        bpm = grid["bpm"]
     return {
         "beats": shifted,
         "bpm": bpm,
-        "confidence": confidence,
+        "confidence": grid["confidence"],
         "bass_hits": bass_hit_times,
         "method": "numpy-fallback",
-        "lead_ms": lead_ms,
+        "lead_ms": LEAD_MS,
         "duration": round(duration, 3),
+        "grid": grid,
+        "grid_bpm": grid["bpm"],
     }
 
 
@@ -696,6 +987,9 @@ __all__ = [
     "HAS_LIBROSA",
     "HAS_NUMPY",
     "analyze_beats",
+    "apply_lead",
+    "build_beat_grid",
+    "clamp_threshold",
     "apply_sidechain_ducking",
     "add_micro_sfx",
     "synthesize_micro_sfx",
@@ -705,4 +999,6 @@ __all__ = [
     "_decode_pcm_mono",
     "_spectral_flux_onsets",
     "_bass_energy_timestamps",
+    "detect_drop",
+    "detect_onsets_energy_delta",
 ]

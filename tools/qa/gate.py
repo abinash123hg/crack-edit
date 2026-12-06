@@ -146,7 +146,7 @@ def _sync_percent(
     if not hits:
         return 0.0
     matched = sum(
-        1 for cut in cuts if any(abs(float(cut) - float(h)) <= tolerance for h in hits)
+        1 for cut in cuts if any(abs(float(cut) - float(h)) <= tolerance + 1e-9 for h in hits)
     )
     return round(100.0 * matched / len(cuts), 1)
 

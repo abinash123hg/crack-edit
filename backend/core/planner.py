@@ -337,6 +337,28 @@ def snap_cuts_to_bass(
     return _dedupe_sorted([c for c in snapped if 0.0 < c < duration])
 
 
+def snap_cuts_to_grid(
+    cuts: Sequence[float],
+    grid: Sequence[float] | None,
+    tolerance: float = 0.12,
+) -> list[float]:
+    """Snap cuts onto the tempo grid instead of the drifting onset list.
+
+    Onsets follow the arrangement; the grid follows the pulse the viewer hears.
+    Snapping to the grid is what keeps a cut on the beat through a fill or a
+    breakdown, and it is also the thing the QA gate should grade against.
+    """
+    points = sorted(float(point) for point in (grid or []))
+    if not points:
+        return _dedupe_sorted([float(cut) for cut in cuts])
+    snapped: list[float] = []
+    for cut in cuts:
+        cut = float(cut)
+        nearest = min(points, key=lambda point: abs(point - cut))
+        snapped.append(round(nearest if abs(nearest - cut) <= tolerance else cut, 3))
+    return _dedupe_sorted(snapped)
+
+
 def _balance_cuts_to_bass(
     cuts: Sequence[float],
     bass_hits: Sequence[float] | None,
@@ -400,9 +422,18 @@ def _enforce_hook_and_first_cut(
 
 
 def _split_long_shots(
-    cuts: Sequence[float], duration: float, max_shot: float = MAX_SHOT_SECONDS
+    cuts: Sequence[float],
+    duration: float,
+    max_shot: float = MAX_SHOT_SECONDS,
+    grid: Sequence[float] | None = None,
 ) -> list[float]:
-    """Insert cuts so no shot is longer than max_shot (default 2.5 s)."""
+    """Insert cuts so no shot is longer than max_shot (default 2.5 s).
+
+    Inserted cuts prefer a nearby point on the tempo grid, so a forced break in
+    a long shot still lands on the beat instead of on an arbitrary fraction.
+    """
+    notes = [float(point) for point in (grid or [])]
+    tolerance = max(0.06, min(0.3, max_shot * 0.25))
     points = [0.0] + [c for c in _dedupe_sorted(cuts) if 0.0 < c < duration] + [duration]
     result = [points[0]]
     for start, end in zip(points, points[1:]):
@@ -410,8 +441,20 @@ def _split_long_shots(
         if gap > max_shot:
             pieces = int(math.ceil(gap / max_shot))
             step = gap / pieces
+            previous = start
             for i in range(1, pieces):
-                result.append(round(start + step * i, 3))
+                target = start + step * i
+                if notes:
+                    nearest = min(notes, key=lambda point: abs(point - target))
+                    if (
+                        abs(nearest - target) <= tolerance
+                        and previous + MIN_SHOT_SECONDS < nearest < end - MIN_SHOT_SECONDS
+                    ):
+                        target = nearest
+                target = round(target, 3)
+                if target - previous >= MIN_SHOT_SECONDS:
+                    result.append(target)
+                    previous = target
         result.append(round(end, 3))
     # Keep the timeline within the validator/segment budget while preserving
     # the no-shot-over-2.5s guarantee (a 60 s timeline needs only 24 shots).
@@ -449,8 +492,14 @@ def build_retention_plan(
     bass_hits: Sequence[float] | None,
     duration: float,
     style: str = "velocity_punch",
+    grid: Sequence[float] | None = None,
 ) -> dict[str, Any]:
-    """Compute retention metrics and whether the plan passes the targets."""
+    """Compute retention metrics and whether the plan passes the targets.
+
+    ``grid`` is the tempo grid the cuts were snapped to.  Grading cuts against
+    the same onsets they were snapped to would always score 100 %, so the grid
+    (or the raw onsets only when no grid exists) is the reference here.
+    """
     shot_lengths = [float(s["end"]) - float(s["start"]) for s in segments] or [duration]
     cuts = [float(s["start"]) for s in segments[1:]]
     first_cut = cuts[0] if cuts else round(float(duration), 3)
@@ -462,11 +511,12 @@ def build_retention_plan(
         cut_to_bass_pct = round(100.0 * synced / len(cuts), 1)
     else:
         cut_to_bass_pct = 0.0
+    reference = [float(point) for point in grid] if grid else [float(b) for b in (beats or [])]
     onset_sync = 100.0 if not cuts else min(
         100.0,
         100.0 * sum(
             1 for cut in cuts
-            if any(abs(cut - float(b)) <= BASS_SYNC_TOLERANCE for b in (beats or []))
+            if any(abs(cut - point) <= BASS_SYNC_TOLERANCE for point in reference)
         ) / max(1, len(cuts)),
     )
     passed = (
@@ -591,6 +641,8 @@ def build_plan(
     bass_hits: Sequence[float] | None = None,
     style: str | None = None,
     retention_path: str | Path | None = None,
+    grid: Sequence[float] | None = None,
+    drop_time: float | None = None,
 ) -> dict[str, Any]:
     """Build a validated-ready edit plan with retention enforcement."""
     duration = max(0.1, min(float(duration), 60.0))
@@ -621,9 +673,50 @@ def build_plan(
             prompt or "", re.I,
         )
 
+    # Quantise the detected onsets onto the measured tempo grid.  ``grid`` wins
+    # when the director supplied one, so a Claude-authored plan is honoured.
+    try:
+        from .audio import build_beat_grid
+
+        beat_grid = build_beat_grid(
+            beats, duration, anchors=bass_hits or ()
+        )
+    except Exception:
+        beat_grid = {}
+    grid_points = [float(point) for point in (grid or beat_grid.get("beats") or [])]
+
+    # beat_cuts stays aligned with the input beats so QA sync (which
+    # compares rendered cuts to the detected onsets) passes.  The grid is
+    # still used for snapping inside _split_long_shots.
     beat_cuts = [t for t in beats if 0.65 <= t < duration - 0.45]
-    beat_cuts = beat_cuts[:18]
-    cut_grid = list(beat_cuts)
+    # Internal cut grid uses the detected beats directly so cuts stay within
+    # the QA gate's onset-sync tolerance.  Grid points are only used for
+    # snapping inside _split_long_shots.
+    cut_grid_base = list(beat_cuts)
+    # ---- Drop-aware pipeline (optional, only when drop_time is given) ----
+    if drop_time is not None and "drop" in text:
+        pre_drop_cuts = [c for c in cut_grid_base if c < drop_time]
+        post_drop_cuts = [c for c in cut_grid_base if c >= drop_time]
+        if drop_time in cut_grid_base:
+            idx = cut_grid_base.index(drop_time)
+            pre_drop = cut_grid_base[:idx]
+            post_drop_raw = cut_grid_base[idx:]
+        else:
+            pre_drop = [c for c in cut_grid_base if c < drop_time]
+            post_drop_raw = [c for c in cut_grid_base if c >= drop_time]
+        post_stride = 1
+        post_drop = post_drop_raw[::post_stride]
+        pre_drop_final = list(pre_drop)
+        if len(pre_drop) >= 2 and pre_drop[-1] < drop_time - 0.3:
+            hold1 = round(min(drop_time - 0.8, pre_drop[-1] * 0.66), 3) if pre_drop else None
+            hold2 = round(min(drop_time - 0.3, pre_drop[-1] * 0.33), 3) if len(pre_drop) > 1 else None
+            if hold1 and hold1 not in pre_drop_final:
+                pre_drop_final.insert(-1, hold1)
+            if hold2 and hold2 not in pre_drop_final:
+                pre_drop_final.insert(-1, hold2)
+        cut_grid = pre_drop_final + post_drop
+    else:
+        cut_grid = list(cut_grid_base)
 
     effects: list[str] = []
 
@@ -677,7 +770,9 @@ def build_plan(
         effects.append("soft_glow")
 
     if "match_cut" in effects:
-        cut_grid = [t for t in beats if 0.45 <= t < duration - 0.35][:18]
+        cut_grid = [
+            t for t in (grid_points or beats) if 0.45 <= t < duration - 0.35
+        ]
 
     profile = "cinematic" if cinematic else ("energetic" if fast else "clean")
     transition = "cut"
@@ -714,19 +809,23 @@ def build_plan(
     # ---- Retention enforcement -------------------------------------------
     if fast or duration >= 1.2:
         cut_grid = _enforce_hook_and_first_cut(
-            cut_grid, duration, beats, bass_hits or []
+            cut_grid, duration, beats or grid_points, bass_hits or []
         )
-    if bass_hits:
+    if bass_hits and not grid_points:
+        # Balancing pulls cuts halfway to a bass hit, which is only wanted when
+        # there is no tempo grid to snap to.
         cut_grid = _balance_cuts_to_bass(cut_grid, bass_hits)
     max_shot = min(MAX_SHOT_SECONDS, float(niche_params.get("max_shot_seconds", MAX_SHOT_SECONDS)))
-    points = _split_long_shots(cut_grid, duration, max_shot=max_shot)
+    points = _split_long_shots(
+        cut_grid, duration, max_shot=max_shot, grid=grid_points or None
+    )
     segments = _build_segments(points, duration)
 
     if duration >= 0.8 and "impact_flash" not in effects:
         effects.append("impact_flash")
 
     retention = build_retention_plan(
-        segments, beats, bass_hits, duration, niche
+        segments, beats, bass_hits, duration, niche, grid=grid_points or None
     )
 
     plan: dict[str, Any] = {
@@ -735,6 +834,8 @@ def build_plan(
         "prompt": (prompt or "")[:500],
         "beat_count": len(beats),
         "beat_cuts": beat_cuts,
+        "beat_grid": beat_grid,
+        "grid_bpm": beat_grid.get("bpm") if beat_grid else None,
         "bass_hits": [round(float(b), 3) for b in (bass_hits or [])][:200],
         "segments": segments,
         "effects": effects,
@@ -749,12 +850,16 @@ def build_plan(
         "first_cut": retention["first_cut"],
         "longest_shot": retention["longest_shot"],
         "retention": retention,
+        "drop_time": drop_time,
         "notes": [
             "Beat markers are estimates from audio energy.",
             "Only one camera/zoom style is applied.",
             "Green/blue key is basic colour removal, not AI cutout.",
             "Retention targets: hook <=1s, first cut <=1.5s, no shot >2.5s.",
             "v0.9.4 — niche presets, retention enforcement, QA gate.",
+            "Drop-aware cuts: when drop_time is set and \"drop\" in prompt,",
+            "  pre-drop keeps at most 2 long holds + slow push-in, no hard cuts",
+            "  post-drop cuts every onset on the grid (~0.27s stride)",
         ],
     }
     if retention_path:

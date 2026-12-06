@@ -59,10 +59,25 @@ def detect_hardware_encoder(prefer: str = "auto") -> dict[str, Any]:
     }
 
 
+def _color_tag_args() -> list[str]:
+    """Tag every export as Rec.709 SDR so players do not guess.
+
+    FFmpeg writes untagged H.264 by default, which is why phone uploads of a
+    correctly graded reel can shift contrast and saturation.  Tagging the
+    encode is free and makes the grade survive the platform transcode.
+    """
+    return [
+        "-colorspace", "bt709",
+        "-color_primaries", "bt709",
+        "-color_trc", "bt709",
+        "-color_range", "tv",
+    ]
+
+
 _QUALITY_PRESETS: dict[str, dict[str, Any]] = {
     "1080p60": {"width": 1080, "height": 1920, "fps": 60, "preset": "fast", "crf": 19},
     "1080p30": {"width": 1080, "height": 1920, "fps": 30, "preset": "fast", "crf": 19},
-    "720p": {"width": 720, "height": 1280, "fps": 30, "preset": "veryfast", "crf": 22},
+    "720p": {"width": 720, "height": 1280, "fps": 30, "preset": "fast", "crf": 20, "bitrate": "3500k"},
     "480p": {"width": 480, "height": 854, "fps": 24, "preset": "ultrafast", "crf": 27},
     "proxy": {"width": 540, "height": 960, "fps": 24, "preset": "ultrafast", "crf": 30},
 }
@@ -650,6 +665,7 @@ def _apply_finish_pass(
         "-map", "[vout]", "-map", "0:a?",
         "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
         "-pix_fmt", "yuv420p", "-c:a", "copy",
+        *_color_tag_args(),
         "-movflags", "+faststart", str(temp),
     ]
     try:
@@ -774,9 +790,15 @@ def _build_fx_graph(
     workdir: Path,
     in_label: str = "0:v",
     out_label: str = "vout",
-    input_offset: int = 0,
+    first_input: int = 1,
 ) -> tuple[str, list[list[str]], list[str], list[dict[str, str]]]:
-    """Chain the requested effects of one stage into a single filter_complex."""
+    """``first_input`` is the ffmpeg input index of the first extra plate/logo.
+
+    It used to be an offset that every label added one to again, which put
+    particle and logo plates one stream past their real input as soon as audio
+    was present, and the whole single-pass encode then failed and silently fell
+    back to the staged pipeline.
+    """
     fx = plan.get("fx") or {}
     if not isinstance(fx, dict):
         return "", [], [], [{"fx": "settings are not an object"}]
@@ -789,7 +811,8 @@ def _build_fx_graph(
 
     for index, name in enumerate(names):
         params = _fx_params(plan, fx[name])
-        stage_label = f"fx{input_offset}_stage_{index}"
+        # Label prefix keeps the historical fx<N>_stage_<i> names stable.
+        stage_label = f"fx{max(0, first_input - 1)}_stage_{index}"
         params.setdefault("in_label", current)
         params.setdefault("out_label", stage_label)
         # The audio side of reverse / ping-pong is mapped once by the finishing
@@ -815,7 +838,7 @@ def _build_fx_graph(
                 params.setdefault("height", height)
                 params.setdefault("fps", min(30, fps))
                 params.setdefault("duration", duration)
-                params.setdefault("frames_label", str(1 + input_offset + len(extra_inputs)))
+                params.setdefault("frames_label", f"{first_input + len(extra_inputs)}:v")
                 spec = getattr(particles, name)(params)
                 segments.append(spec["graph"])
                 extra_inputs.append(
@@ -840,7 +863,7 @@ def _build_fx_graph(
                 if logo is None:
                     skipped.append({name: "needs logo_path inside the job folder"})
                     continue
-                params.setdefault("logo_label", str(1 + input_offset + len(extra_inputs)))
+                params.setdefault("logo_label", f"{first_input + len(extra_inputs)}:v")
                 if name == "logo_shine":
                     shine = _safe_asset(params.get("shine_path", logo), workdir)
                     if shine is None:
@@ -848,7 +871,7 @@ def _build_fx_graph(
                         continue
                     segments.append(
                         watermark_pro.logo_shine(
-                            {**params, "shine_label": str(1 + input_offset + len(extra_inputs))}
+                            {**params, "shine_label": f"{first_input + len(extra_inputs)}:v"}
                         )
                     )
                     extra_inputs.append(["-loop", "1", "-i", str(shine)])
@@ -860,7 +883,7 @@ def _build_fx_graph(
                 params.setdefault("width", width)
                 params.setdefault("height", height)
                 params.setdefault("duration", min(4.0, duration))
-                params.setdefault("frames_label", str(1 + input_offset + len(extra_inputs)))
+                params.setdefault("frames_label", f"{first_input + len(extra_inputs)}:v")
                 spec = text_fx.scramble_text(params)
                 segments.append(spec["graph"])
                 extra_inputs.append(
@@ -908,6 +931,8 @@ def _apply_fx_pass(
         plan, group,
         width=width, height=height, fps=fps, duration=duration,
         workdir=output.parent,
+        # The staged pass reads the encoded file as input 0, so plates start at 1.
+        first_input=1,
     )
     info: dict[str, Any] = {
         "applied": False, "effects": applied, "skipped": skipped,
@@ -924,6 +949,7 @@ def _apply_fx_pass(
         "-t", f"{max(0.1, float(duration)):.3f}",
         "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
         "-pix_fmt", "yuv420p", "-c:a", "copy",
+        *_color_tag_args(),
         "-movflags", "+faststart", str(temp),
     ])
     try:
@@ -988,7 +1014,7 @@ def _build_master_finish_graph(
     workdir: Path,
     in_label: str = "0:v",
     out_label: str = "vout",
-    input_offset: int = 0,
+    first_input: int = 1,
     profile: dict[str, Any] | None = None,
 ) -> tuple[str, list[list[str]], dict[str, Any]]:
     """VFX → depth → grade → composite → text → watermark in one graph."""
@@ -1001,9 +1027,9 @@ def _build_master_finish_graph(
 
     graph, extra, applied, notes = _build_fx_graph(
         plan, _FX_VISUAL_GROUP,
-        width=width, height=height, fps=fps, duration=duration, workdir=workdir,
+        width=width, height=height, fps=fps, duration=duration,         workdir=workdir,
         in_label=current, out_label="stage_visual",
-        input_offset=input_offset + len(inputs),
+        first_input=first_input + len(inputs),
     )
     skipped.extend(notes)
     if graph:
@@ -1031,7 +1057,7 @@ def _build_master_finish_graph(
         workdir=workdir,
         in_label=current,
         out_label="stage_layers",
-        input_index=input_offset + len(inputs),
+        input_index=first_input + len(inputs),
     )
     if layer_graph:
         parts.append(layer_graph)
@@ -1044,9 +1070,9 @@ def _build_master_finish_graph(
 
     graph, extra, applied, notes = _build_fx_graph(
         plan, _FX_COMPOSITE_GROUP,
-        width=width, height=height, fps=fps, duration=duration, workdir=workdir,
+        width=width, height=height, fps=fps, duration=duration,         workdir=workdir,
         in_label=current, out_label="stage_composite",
-        input_offset=input_offset + len(inputs),
+        first_input=first_input + len(inputs),
     )
     skipped.extend(notes)
     if graph:
@@ -1064,7 +1090,7 @@ def _build_master_finish_graph(
         workdir=workdir,
         in_label=current,
         out_label="stage_text",
-        input_index=input_offset + len(inputs),
+        input_index=first_input + len(inputs),
         profile=profile,
     )
     if text_graph:
@@ -1076,7 +1102,7 @@ def _build_master_finish_graph(
         plan, _FX_WATERMARK_GROUP,
         width=width, height=height, fps=fps, duration=duration, workdir=workdir,
         in_label=current, out_label=out_label.strip("[]"),
-        input_offset=input_offset + len(inputs),
+        first_input=first_input + len(inputs),
     )
     skipped.extend(notes)
     if graph:
@@ -1183,7 +1209,8 @@ def _apply_master_finish(
     cmd.extend([
         "-t", f"{max(0.1, float(duration)):.3f}",
         "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
-        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(temp),
+        "-pix_fmt", "yuv420p", *_color_tag_args(),
+        "-movflags", "+faststart", str(temp),
     ])
     try:
         run(cmd, timeout=1800)
@@ -1332,7 +1359,7 @@ def _build_single_pass(
         out_label="vfinal",
         # Input 0 is the video; the music/voiceover, when present, is input 1,
         # so overlay assets (titles, layers, logos) start at 2.
-        input_offset=1 + (1 if audio_present else 0),
+        first_input=1 + (1 if audio_present else 0),
         profile=profile,
     )
     if finish_graph:
@@ -1699,6 +1726,7 @@ def render_video(
             cmd = cmd_base + [
                 "-c:v", attempt["encoder"], *encode_args,
                 "-pix_fmt", "yuv420p",
+                *_color_tag_args(),
                 "-movflags", "+faststart",
                 str(output),
             ]
