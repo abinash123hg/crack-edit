@@ -139,9 +139,10 @@ except ImportError:
     validate_camera_filter = None  # type: ignore
 
 try:
-    from .grade import build_grade_filter
+    from .grade import build_cc_grade_filter, build_grade_filter
 except ImportError:
     build_grade_filter = None  # type: ignore
+    build_cc_grade_filter = None  # type: ignore
 
 try:
     from .text_templates import build_text_filtergraph, check_text_layout
@@ -378,15 +379,39 @@ def _text_inner_filter(plan: dict[str, Any], height: int, duration: float) -> st
     )
 
 
+def _grade_filter_for_plan(plan: dict[str, Any]) -> str:
+    """CC preset + Enhance Suite when the plan carries one, else the niche look."""
+    cc = plan.get("cc") or {}
+    preset_id = str(cc.get("preset") or "").strip()
+    if preset_id and build_cc_grade_filter is not None:
+        enhancers = cc.get("enhancers") or {}
+        return build_cc_grade_filter(
+            preset_id,
+            cc.get("intensity", 1.0),
+            enable_4k_clarity=enhancers.get("4k_clarity_enhance", 0.0),
+            enable_halation=enhancers.get("highlight_halation", 0.0),
+            enable_denoise=enhancers.get("denoise_smooth", 0.0),
+            enable_deband=enhancers.get("deband_clean", 0.0),
+            enable_film_grain=enhancers.get("film_grain", 0.0),
+            enable_vignette=enhancers.get("cinematic_vignette", 0.0),
+        )
+    if build_grade_filter is None:
+        return ""
+    return build_grade_filter(
+        str(plan.get("style") or plan.get("niche") or "cinematic_luxury")
+    )
+
+
 def _build_finish_graph(plan: dict[str, Any], height: int, duration: float) -> tuple[str, dict[str, Any]]:
     """Grade + text finish pass graph with per-step fallbacks."""
     parts: list[str] = []
     info: dict[str, Any] = {"grade": False, "text": False, "fallback_text": False}
     grade = ""
-    if build_grade_filter is not None and plan.get("enable_grade", True):
+    if plan.get("enable_grade", True):
         try:
-            grade = build_grade_filter(str(plan.get("style") or plan.get("niche") or "cinematic_luxury"))
+            grade = _grade_filter_for_plan(plan)
             info["grade"] = bool(grade)
+            info["cc_preset"] = (plan.get("cc") or {}).get("preset")
         except Exception:
             grade = ""
     text_filter = _text_inner_filter(plan, height, duration)
@@ -789,11 +814,9 @@ def _build_master_finish_graph(
         current = "stage_visual"
 
     grade = ""
-    if build_grade_filter is not None and plan.get("enable_grade", True):
+    if plan.get("enable_grade", True):
         try:
-            grade = build_grade_filter(
-                str(plan.get("style") or plan.get("niche") or "cinematic_luxury")
-            )
+            grade = _grade_filter_for_plan(plan)
         except Exception:
             grade = ""
     if grade:
@@ -854,6 +877,43 @@ def _build_master_finish_graph(
     return ";".join(parts), inputs, info
 
 
+_SLASH_FILTERS: bool | None = None
+
+
+def _slash_filter_support() -> bool:
+    """FFmpeg 7+ reads options from files with ``-/filter_complex path``."""
+    global _SLASH_FILTERS
+    if _SLASH_FILTERS is None:
+        try:
+            import re
+            import subprocess
+
+            out = subprocess.run(
+                ["ffmpeg", "-version"], capture_output=True, text=True, timeout=20
+            ).stdout
+            match = re.search(r"ffmpeg version n?(\d+)", out)
+            _SLASH_FILTERS = bool(match and int(match.group(1)) >= 7)
+        except Exception:
+            _SLASH_FILTERS = False
+    return _SLASH_FILTERS
+
+
+def _filter_complex_args(graph_text: str, workdir: Path) -> list[str]:
+    """Pass long graphs through a script file.
+
+    Windows caps a process command line at ~32k characters and a full export
+    graph (timeline + speed + camera + finishing) can exceed that, which shows
+    up as ``WinError 206: filename or extension is too long``.  FFmpeg 7+ can
+    read the graph from disk with ``-/filter_complex``.
+    """
+    if len(graph_text) <= 6000 or not _slash_filter_support():
+        return ["-filter_complex", graph_text]
+    script = Path(workdir) / "filtergraph.txt"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text(graph_text, encoding="utf-8")
+    return ["-/filter_complex", str(script)]
+
+
 def _apply_master_finish(
     output: Path,
     plan: dict[str, Any],
@@ -878,7 +938,7 @@ def _apply_master_finish(
     for args in extra_inputs:
         cmd.extend(args)
     filter_complex = graph if audio is None else graph + ";" + audio[0]
-    cmd.extend(["-filter_complex", filter_complex, "-map", "[vout]"])
+    cmd.extend([*_filter_complex_args(filter_complex, output.parent), "-map", "[vout]"])
     if audio is None:
         cmd.extend(["-map", "0:a?", "-c:a", "copy"])
     else:
@@ -1357,7 +1417,7 @@ def render_video(
         for extra in extra_inputs:
             cmd_base.extend(extra)
         cmd_base.extend([
-            "-filter_complex", graph_text,
+            *_filter_complex_args(graph_text, output.parent),
             "-map", f"[{map_label}]",
             *audio_args,
         ])

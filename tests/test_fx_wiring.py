@@ -18,7 +18,9 @@ from _fx import make_clip
 from backend.core import render
 from backend.core.media import probe
 from backend.core.planner import build_plan, clean_fx, validate_edit_plan
+from backend.core.grade import apply_cc_grade
 from backend.core.media import MediaError
+from backend.core.render import _grade_filter_for_plan
 
 
 def _click_track(path: Path, duration: float = 3.0, bpm: float = 120.0) -> None:
@@ -348,6 +350,45 @@ class ApiFxJsonE2E(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 400)
         self.assertIn("not supported", response.json()["detail"])
+
+
+
+
+class CCGradeRenderTests(unittest.TestCase):
+    """The CC pack + Enhance Suite must run on the real FFmpeg path."""
+
+    def test_cc_grade_with_every_enhancer_renders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            clip = make_clip(Path(tmp) / "in.mp4")
+            out = Path(tmp) / "out.mp4"
+            result = apply_cc_grade(
+                clip, out, "obsidian_phonk", 0.8,
+                enhancers=[
+                    "deband", "4k_clarity", "halation",
+                    "film_grain", "vignette", "denoise",
+                ],
+            )
+            self.assertTrue(out.exists() and out.stat().st_size > 0)
+            self.assertIn("deband=", result["filter"])
+            self.assertIn("unsharp=", result["filter"])
+            self.assertGreater(float(probe(out)["duration"]), 0)
+
+    def test_plan_cc_replaces_the_niche_grade(self):
+        graph = _grade_filter_for_plan(
+            {
+                "cc": {
+                    "preset": "teal_and_orange_pro",
+                    "intensity": 1.0,
+                    "enhancers": {"deband_clean": 1.0},
+                }
+            }
+        )
+        self.assertIn("deband=", graph)
+        self.assertIn("colorbalance=", graph)
+
+    def test_plan_without_cc_keeps_the_niche_look(self):
+        graph = _grade_filter_for_plan({"style": "cinematic_luxury"})
+        self.assertIn("curves=", graph)
 
 
 if __name__ == "__main__":

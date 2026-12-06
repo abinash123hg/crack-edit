@@ -63,76 +63,31 @@
         </label>
 
         <div class="studio-field" style="margin-top:12px;">
-          <span>CC Preset</span>
+          <span>CC Preset (50)</span>
+          <input id="ccSearch" type="search" placeholder="Search presets: phonk, film, anime, 4k…">
           <select id="ccPreset">
             <option value="">Auto (from prompt)</option>
-            <option value="obsidian_phonk">Dark, Moody & Phonk</option>
-            <option value="midnight_teal">Dark, Moody & Phonk</option>
-            <option value="abyss_cobalt">Dark, Moody & Phonk</option>
-            <option value="blood_moon">Dark, Moody & Phonk</option>
-            <option value="shadow_chrome">Dark, Moody & Phonk</option>
-            <option value="dark_emerald_noir">Dark, Moody & Phonk</option>
-            <option value="graphite_matte">Dark, Moody & Phonk</option>
-            <option value="crimson_night">Dark, Moody & Phonk</option>
-            <option value="cold_steel_4k">Dark, Moody & Phonk</option>
-            <option value="void_contrast">Dark, Moody & Phonk</option>
-            <option value="valorant_neon">Gaming, Fragmovie & High-Contrast 4K</option>
-            <option value="4k_crystal_sharp">Gaming, Fragmovie & High-Contrast 4K</option>
-            <option value="hyper_saturation">Gaming, Fragmovie & High-Contrast 4K</option>
-            <option value="cyber_glitch_violet">Gaming, Fragmovie & High-Contrast 4K</option>
-            <option value="esports_broadcast">Gaming, Fragmovie & High-Contrast 4K</option>
-            <option value="warzone_tactical">Gaming, Fragmovie & High-Contrast 4K</option>
-            <option value="apex_vibrant">Gaming, Fragmovie & High-Contrast 4K</option>
-            <option value="neon_overdrive">Gaming, Fragmovie & High-Contrast 4K</option>
-            <option value="ultra_hdr_pop">Gaming, Fragmovie & High-Contrast 4K</option>
-            <option value="clean_montage_pro">Gaming, Fragmovie & High-Contrast 4K</option>
-            <option value="amv_dream_glow">Anime / AMV & Velocity Edits</option>
-            <option value="sakura_warmth">Anime / AMV & Velocity Edits</option>
-            <option value="emerald_aura">Anime / AMV & Velocity Edits</option>
-            <option value="velvet_violet">Anime / AMV & Velocity Edits</option>
-            <option value="manga_ink_contrast">Anime / AMV & Velocity Edits</option>
-            <option value="shonen_fire">Anime / AMV & Velocity Edits</option>
-            <option value="icy_katana">Anime / AMV & Velocity Edits</option>
-            <option value="sunset_nostalgia_amv">Anime / AMV & Velocity Edits</option>
-            <option value="cyber_tokyo_night">Anime / AMV & Velocity Edits</option>
-            <option value="pastel_cloud">Anime / AMV & Velocity Edits</option>
-            <option value="teal_and_orange_pro">Cinematic Reels, Vlogs & Social Viral</option>
-            <option value="clean_luxury_reel">Cinematic Reels, Vlogs & Social Viral</option>
-            <option value="golden_hour_glow">Cinematic Reels, Vlogs & Social Viral</option>
-            <option value="moody_travel_vlog">Cinematic Reels, Vlogs & Social Viral</option>
-            <option value="arctic_clean">Cinematic Reels, Vlogs & Social Viral</option>
-            <option value="warm_coffee_aesthetic">Cinematic Reels, Vlogs & Social Viral</option>
-            <option value="sunset_drive">Cinematic Reels, Vlogs & Social Viral</option>
-            <option value="editorial_fashion">Cinematic Reels, Vlogs & Social Viral</option>
-            <option value="tropical_aqua">Cinematic Reels, Vlogs & Social Viral</option>
-            <option value="soft_portrait_skin">Cinematic Reels, Vlogs & Social Viral</option>
-            <option value="kodak_gold_2383">Film Emulation, Vintage & Retro</option>
-            <option value="kodak_portra_400">Film Emulation, Vintage & Retro</option>
-            <option value="cinestill_800t">Film Emulation, Vintage & Retro</option>
-            <option value="fuji_superia_400">Film Emulation, Vintage & Retro</option>
-            <option value="vintage_vhs_90s">Film Emulation, Vintage & Retro</option>
-            <option value="bleach_bypass_cinema">Film Emulation, Vintage & Retro</option>
-            <option value="bw_noir_silver">Film Emulation, Vintage & Retro</option>
-            <option value="bw_soft_documentary">Film Emulation, Vintage & Retro</option>
-            <option value="sepia_archive">Film Emulation, Vintage & Retro</option>
-            <option value="retro_70s_sunfade">Film Emulation, Vintage & Retro</option>
           </select>
         </div>
 
         <div class="studio-field" style="margin-top:12px;">
-          <span>Intensity</span>
+          <span>Intensity <output id="ccIntensityValue">100</output>%</span>
           <input id="ccIntensity" type="range" min="0" max="100" step="1" value="100">
-          <output id="ccIntensityValue">100</output>×
         </div>
 
         <div class="studio-field" style="margin-top:12px;">
           <span>Enhance Suite</span>
-          <label><input id="enhance4k" type="checkbox" checked> 4K Clarity</label>
-          <label><input id="enhanceHalation" type="checkbox"> Glow/Halation</label>
-          <label><input id="enhanceDenoise" type="checkbox" checked> Denoise</label>
+          <label><input id="enhance4k" type="checkbox" checked> 4K Clarity
+            <input id="enhance4kAmount" type="range" min="0" max="100" step="5" value="60"></label>
+          <label><input id="enhanceHalation" type="checkbox"> Glow/Halation
+            <input id="enhanceHalationAmount" type="range" min="0" max="100" step="5" value="45"></label>
+          <label><input id="enhanceDenoise" type="checkbox" checked> Denoise
+            <input id="enhanceDenoiseAmount" type="range" min="0" max="100" step="5" value="35"></label>
           <label><input id="enhanceDeband" type="checkbox"> Deband</label>
-          <label><input id="enhanceGrain" type="checkbox" checked> Film Grain</label>
-          <label><input id="enhanceVignette" type="checkbox"> Vignette</label>
+          <label><input id="enhanceGrain" type="checkbox" checked> Film Grain
+            <input id="enhanceGrainAmount" type="range" min="0" max="100" step="5" value="25"></label>
+          <label><input id="enhanceVignette" type="checkbox"> Vignette
+            <input id="enhanceVignetteAmount" type="range" min="0" max="100" step="5" value="35"></label>
         </div>
         <label class="studio-field">
           <span>Cutout Mode</span>

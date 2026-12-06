@@ -322,15 +322,84 @@ def evaluate_video(
     return report
 
 
+def validate_cc_filter_graphs() -> dict[str, Any]:
+    """Compile all 50 CC presets and all 6 enhancers through FFmpeg.
+
+    Each graph is run over a tiny lavfi source with ``-f null``, which is the
+    cheapest way to prove FFmpeg accepts the syntax.  Returns a report whose
+    ``failures`` list is empty when the whole pack is valid.
+    """
+    from backend.core.grade import CC_PRESETS, build_cc_grade_filter
+
+    require_binary("ffmpeg")
+    probes: list[tuple[str, str]] = [
+        (f"preset:{preset_id}", build_cc_grade_filter(preset_id, 1.0))
+        for preset_id in CC_PRESETS
+    ]
+    probes.extend(
+        [
+            ("enhance:4k_clarity_enhance",
+             build_cc_grade_filter("teal_and_orange_pro", 0.9, enable_4k_clarity=0.7)),
+            ("enhance:highlight_halation",
+             build_cc_grade_filter("teal_and_orange_pro", 0.9, enable_halation=0.6)),
+            ("enhance:denoise_smooth",
+             build_cc_grade_filter("teal_and_orange_pro", 0.9, enable_denoise=0.5)),
+            ("enhance:deband_clean",
+             build_cc_grade_filter("teal_and_orange_pro", 0.9, enable_deband=True)),
+            ("enhance:film_grain",
+             build_cc_grade_filter("teal_and_orange_pro", 0.9, enable_film_grain=0.4)),
+            ("enhance:cinematic_vignette",
+             build_cc_grade_filter("teal_and_orange_pro", 0.9, enable_vignette=0.5)),
+        ]
+    )
+
+    failures: list[dict[str, str]] = []
+    for name, graph in probes:
+        cmd = [
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "color=c=red:s=128x228:r=10:d=0.2",
+            "-vf", graph, "-frames:v", "1", "-f", "null", "-",
+        ]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            failures.append({"name": name, "error": "timeout"})
+            continue
+        if proc.returncode != 0:
+            failures.append({"name": name, "error": (proc.stderr or "").strip()[-300:]})
+
+    return {
+        "status": "PASS" if not failures else "FAIL",
+        "checked": len(probes),
+        "presets": len(CC_PRESETS),
+        "enhancers": 6,
+        "failures": failures,
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="CRACK EDIT QA gate")
-    parser.add_argument("--video", required=True, help="rendered video to validate")
+    parser.add_argument("--video", help="rendered video to validate")
+    parser.add_argument(
+        "--cc-selftest", action="store_true",
+        help="compile all 50 CC presets + 6 enhancers and exit",
+    )
     parser.add_argument("--plan", help="edit plan JSON (segments/beats/bass hits)")
     parser.add_argument("--beats", help="comma-separated onset times (overrides plan)")
     parser.add_argument("--bass", help="comma-separated bass-hit times (overrides plan)")
     parser.add_argument("--out", help="report output path")
     parser.add_argument("--stdout", action="store_true", help="print report JSON")
     args = parser.parse_args(argv)
+
+    if args.cc_selftest:
+        report = validate_cc_filter_graphs()
+        print(f"CC selftest: {report['status']} ({report['checked']} graphs)")
+        for failure in report["failures"]:
+            print(f"  - {failure['name']}: {failure['error']}")
+        return 0 if report["status"] == "PASS" else 1
+
+    if not args.video:
+        parser.error("--video is required unless --cc-selftest is used")
 
     try:
         report = evaluate_video(

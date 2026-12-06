@@ -12,7 +12,15 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from .core.audio import analyze_beats
-from .core.grade import list_niche_looks
+from .core.grade import (
+    CC_PRESETS,
+    ENHANCERS,
+    ENHANCER_ORDER,
+    canonical_enhancer,
+    list_cc_categories,
+    list_cc_presets,
+    list_niche_looks,
+)
 from .core.masking import list_cutout_modes, mask_video, render_text_behind_subject
 from .core.media import (
     AUDIO_EXTS,
@@ -28,7 +36,15 @@ from .core.media import (
     run,
     validate_upload,
 )
-from .core.planner import NICHE_STYLES, build_plan, resolve_style, validate_edit_plan, write_retention_plan
+from .core.planner import (
+    CC_ENHANCE_DEFAULTS,
+    NICHE_STYLES,
+    build_plan,
+    resolve_cc_preset,
+    resolve_style,
+    validate_edit_plan,
+    write_retention_plan,
+)
 from .core.reframe import reframe_to_portrait
 from .core.visual_analysis import plan_shot_selection, trim_window
 from .core.render import detect_hardware_encoder, make_proxy, render_video, resolve_quality
@@ -255,6 +271,65 @@ def _read_analysis(folder: Path) -> dict | None:
 def _resolve_requested_style(prompt: str, style: str, niche: str, preset: str) -> str:
     explicit = (style or niche or preset or "").strip()
     return resolve_style(prompt, explicit or None)
+
+
+def _cc_payload(
+    prompt: str,
+    style: str,
+    niche: str,
+    cc_preset: str,
+    cc_intensity: float,
+    *,
+    clarity: float = -1.0,
+    halation: float = -1.0,
+    denoise: float = -1.0,
+    deband: float = -1.0,
+    grain: float = -1.0,
+    vignette: float = -1.0,
+) -> dict:
+    """Resolve the CC preset and Enhance Suite amounts for one job.
+
+    Any enhancer sent as ``-1`` (the UI's "auto") keeps the planner default
+    for the chosen preset; ``0.0`` switches it off explicitly.
+    """
+    preset_id, auto_enhancers = resolve_cc_preset(prompt, style=style, niche=niche)
+    explicit = (cc_preset or "").strip()
+    if explicit in CC_PRESETS:
+        preset_id = explicit
+
+    amounts = {name: 0.0 for name in ENHANCER_ORDER}
+    for name in auto_enhancers:
+        key = canonical_enhancer(name)
+        if key in amounts:
+            amounts[key] = float(ENHANCERS[key]["default"])
+    for key, value in (
+        ("4k_clarity_enhance", clarity),
+        ("highlight_halation", halation),
+        ("denoise_smooth", denoise),
+        ("deband_clean", deband),
+        ("film_grain", grain),
+        ("cinematic_vignette", vignette),
+    ):
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            continue
+        if number < 0:
+            continue
+        amounts[key] = max(0.0, min(1.0, number))
+
+    try:
+        strength = max(0.0, min(1.0, float(cc_intensity)))
+    except (TypeError, ValueError):
+        strength = 1.0
+
+    return {
+        "preset": preset_id,
+        "intensity": strength,
+        "enhancers": amounts,
+        "explicit_preset": bool(explicit),
+        "auto_enhancers": list(auto_enhancers),
+    }
 
 
 def _studio_payload(
@@ -510,6 +585,14 @@ async def analyze(
     fx_json: str = Form("{}"),
     per_clip_fx: str = Form(""),
     smart_shot_selection: bool = Form(True),
+    cc_preset: str = Form(""),
+    cc_intensity: float = Form(1.0),
+    enhance_4k_clarity: float = Form(-1.0),
+    enhance_halation: float = Form(-1.0),
+    enhance_denoise: float = Form(-1.0),
+    enhance_deband: float = Form(-1.0),
+    enhance_film_grain: float = Form(-1.0),
+    enhance_vignette: float = Form(-1.0),
 ):
     _cleanup_old_jobs()
     job_id = str(uuid.uuid4())[:12]
@@ -530,6 +613,12 @@ async def analyze(
         plan = _apply_speed_options(plan, enable_bezier_ramp)
         plan = _apply_fx_options(plan, fx_json)
         plan = _apply_per_clip_fx(plan, per_clip_fx)
+        plan["cc"] = _cc_payload(
+            prompt, style, niche, cc_preset, cc_intensity,
+            clarity=enhance_4k_clarity, halation=enhance_halation,
+            denoise=enhance_denoise, deband=enhance_deband,
+            grain=enhance_film_grain, vignette=enhance_vignette,
+        )
         return _build_analysis_response(
             job_id, folder, source, duration, clip_count, audio_path,
             beats_info, plan, studio, shot_selection,
@@ -577,6 +666,14 @@ async def render(
     fx_json: str = Form("{}"),
     per_clip_fx: str = Form(""),
     smart_shot_selection: bool = Form(True),
+    cc_preset: str = Form(""),
+    cc_intensity: float = Form(1.0),
+    enhance_4k_clarity: float = Form(-1.0),
+    enhance_halation: float = Form(-1.0),
+    enhance_denoise: float = Form(-1.0),
+    enhance_deband: float = Form(-1.0),
+    enhance_film_grain: float = Form(-1.0),
+    enhance_vignette: float = Form(-1.0),
 ):
     _cleanup_old_jobs()
     folder = WORK / job_id if job_id else WORK / str(uuid.uuid4())[:12]
@@ -622,6 +719,12 @@ async def render(
         edit_plan = _apply_speed_options(edit_plan, enable_bezier_ramp)
         edit_plan = _apply_fx_options(edit_plan, fx_json)
         edit_plan = _apply_per_clip_fx(edit_plan, per_clip_fx)
+        edit_plan["cc"] = _cc_payload(
+            prompt, style, niche, cc_preset, cc_intensity,
+            clarity=enhance_4k_clarity, halation=enhance_halation,
+            denoise=enhance_denoise, deband=enhance_deband,
+            grain=enhance_film_grain, vignette=enhance_vignette,
+        )
         edit_plan = validate_edit_plan(edit_plan, duration)
 
         render_source = source
@@ -785,6 +888,14 @@ async def edit(
     fx_json: str = Form("{}"),
     per_clip_fx: str = Form(""),
     smart_shot_selection: bool = Form(True),
+    cc_preset: str = Form(""),
+    cc_intensity: float = Form(1.0),
+    enhance_4k_clarity: float = Form(-1.0),
+    enhance_halation: float = Form(-1.0),
+    enhance_denoise: float = Form(-1.0),
+    enhance_deband: float = Form(-1.0),
+    enhance_film_grain: float = Form(-1.0),
+    enhance_vignette: float = Form(-1.0),
 ):
     _cleanup_old_jobs()
     job_id = str(uuid.uuid4())[:12]
@@ -820,6 +931,12 @@ async def edit(
         edit_plan = _apply_speed_options(edit_plan, enable_bezier_ramp)
         edit_plan = _apply_fx_options(edit_plan, fx_json)
         edit_plan = _apply_per_clip_fx(edit_plan, per_clip_fx)
+        edit_plan["cc"] = _cc_payload(
+            prompt, style, niche, cc_preset, cc_intensity,
+            clarity=enhance_4k_clarity, halation=enhance_halation,
+            denoise=enhance_denoise, deband=enhance_deband,
+            grain=enhance_film_grain, vignette=enhance_vignette,
+        )
         edit_plan = validate_edit_plan(edit_plan, duration)
         studio = _studio_payload(
             watermark_brand, watermark_style, camera_mode, cutout_mode,
@@ -888,4 +1005,12 @@ def presets():
         "quality_options": QUALITY_OPTIONS,
         "grade_looks": list_niche_looks(),
         "safe_zone_presets": ["standard", "compact"],
+        "cc_presets": [
+            {**preset, "enhancers": list(CC_ENHANCE_DEFAULTS.get(preset["id"], []))}
+            for preset in list_cc_presets()
+        ],
+        "cc_categories": list_cc_categories(),
+        "cc_enhancers": [
+            {"id": key, **ENHANCERS[key]} for key in ENHANCER_ORDER
+        ],
     }

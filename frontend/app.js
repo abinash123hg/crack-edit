@@ -59,9 +59,100 @@ document.querySelectorAll("#fxParticle, #fxTransition, #fxCorner, #fxTextStyle")
 });
 
 // Sync intensity output value
-$(ccIntensity).addEventListener("input", () => {
-  $(ccIntensityValue).textContent = Number($(ccIntensity).value);
+$("ccIntensity").addEventListener("input", () => {
+  $("ccIntensityValue").textContent = Number($("ccIntensity").value);
 });
+
+// --- 50 CC presets + Enhance Suite -----------------------------------------
+const CC_FIELDS = {
+  enhance_4k_clarity: ["enhance4k", "enhance4kAmount"],
+  enhance_halation: ["enhanceHalation", "enhanceHalationAmount"],
+  enhance_denoise: ["enhanceDenoise", "enhanceDenoiseAmount"],
+  enhance_deband: ["enhanceDeband", null],
+  enhance_film_grain: ["enhanceGrain", "enhanceGrainAmount"],
+  enhance_vignette: ["enhanceVignette", "enhanceVignetteAmount"],
+};
+// Planner defaults use short names; the form uses the canonical field names.
+const CC_DEFAULT_TO_FIELD = {
+  "4k_clarity_enhance": "enhance_4k_clarity",
+  "halation": "enhance_halation",
+  "denoise_smooth": "enhance_denoise",
+  "deband": "enhance_deband",
+  "film_grain": "enhance_film_grain",
+  "vignette": "enhance_vignette",
+};
+const ccTouched = new Set();
+let ccPresets = [];
+
+function renderCcOptions(filter = "") {
+  const select = $("ccPreset");
+  if (!select) return;
+  const needle = filter.trim().toLowerCase();
+  const previous = select.value;
+  select.innerHTML = '<option value="">Auto (from prompt)</option>';
+  const groups = {};
+  ccPresets.forEach((preset) => {
+    const haystack = [preset.id, preset.label, preset.category_label, preset.description]
+      .join(" ").toLowerCase();
+    if (needle && !haystack.includes(needle)) return;
+    const label = preset.category_label || "Other";
+    if (!groups[label]) {
+      groups[label] = document.createElement("optgroup");
+      groups[label].label = label;
+    }
+    const option = document.createElement("option");
+    option.value = preset.id;
+    option.textContent = preset.label;
+    option.title = preset.description || "";
+    groups[label].appendChild(option);
+  });
+  Object.values(groups).forEach((group) => select.appendChild(group));
+  if ([...select.options].some((option) => option.value === previous)) select.value = previous;
+}
+
+function applyCcDefaults(presetId) {
+  const preset = ccPresets.find((item) => item.id === presetId);
+  const defaults = (preset && preset.enhancers) || [];
+  Object.entries(CC_FIELDS).forEach(([field, [boxId]]) => {
+    const box = $(boxId);
+    if (!box) return;
+    box.checked = defaults.some((name) => CC_DEFAULT_TO_FIELD[name] === field);
+  });
+  ccTouched.clear();
+}
+
+function ccPayload() {
+  const payload = {
+    cc_preset: $("ccPreset") ? $("ccPreset").value : "",
+    cc_intensity: String((Number($("ccIntensity").value) || 0) / 100),
+  };
+  Object.entries(CC_FIELDS).forEach(([field, [boxId, amountId]]) => {
+    const box = $(boxId);
+    // -1 tells the backend to keep the planner default for the chosen preset.
+    let value = -1;
+    if (box && ccTouched.has(field)) {
+      value = box.checked ? (amountId ? Number($(amountId).value) / 100 : 1) : 0;
+    }
+    payload[field] = String(value);
+  });
+  return payload;
+}
+
+if ($("ccPreset")) {
+  $("ccPreset").addEventListener("change", () => applyCcDefaults($("ccPreset").value));
+  Object.entries(CC_FIELDS).forEach(([field, [boxId, amountId]]) => {
+    const box = $(boxId);
+    if (box) box.addEventListener("change", () => ccTouched.add(field));
+    const amount = amountId ? $(amountId) : null;
+    if (amount) amount.addEventListener("input", () => ccTouched.add(field));
+  });
+  const search = $("ccSearch");
+  if (search) search.addEventListener("input", () => renderCcOptions(search.value));
+  fetch("/api/presets")
+    .then((response) => response.json())
+    .then((body) => { ccPresets = body.cc_presets || []; renderCcOptions(); })
+    .catch(() => {});
+}
 
 function fxPayload() {
   const fx = {};
@@ -173,6 +264,10 @@ function formData(reuseAnalysis = false) {
   data.append("smart_shot_selection", smartShots && !smartShots.checked ? "false" : "true");
   data.append("enable_text_behind", $("enableTextBehind").checked ? "true" : "false");
   data.append("behind_text", $("behindText").value || "UNSTOPPABLE");
+
+  // CC preset + Enhance Suite
+  const cc = ccPayload();
+  Object.entries(cc).forEach(([key, value]) => data.append(key, value));
 
   return data;
 }

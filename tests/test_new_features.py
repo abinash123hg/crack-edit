@@ -22,14 +22,25 @@ from backend.core.camera_fx import (
     build_mirrored_whip_pan_filter,
     validate_camera_filter,
 )
-from backend.core.grade import build_grade_filter, get_niche_look_params, list_niche_looks
+from backend.core.grade import (
+    CC_CATEGORIES,
+    CC_PRESETS,
+    ENHANCERS,
+    build_cc_grade_filter,
+    build_grade_filter,
+    get_niche_look_params,
+    list_cc_presets,
+    list_niche_looks,
+)
 from backend.core.media import MediaError
 from backend.core.planner import (
+    CC_ENHANCE_DEFAULTS,
     HOOK_DEADLINE,
     FIRST_CUT_DEADLINE,
     MAX_SHOT_SECONDS,
     NICHE_STYLES,
     build_plan,
+    resolve_cc_preset,
     snap_cuts_to_bass,
     validate_edit_plan,
     write_retention_plan,
@@ -331,6 +342,230 @@ class ApiSurfaceTests(unittest.TestCase):
         self.assertEqual(updated["cutout_mode"], "chroma")
         self.assertFalse(updated["reframe"])
         self.assertEqual(updated["quality"], "1080p60")
+
+
+
+
+class CCPresetPackTests(unittest.TestCase):
+    """The 50-preset CC pack and the six-part Enhance Suite."""
+
+    def test_fifty_presets_across_five_categories(self):
+        self.assertEqual(len(CC_PRESETS), 50)
+        self.assertEqual(len(CC_CATEGORIES), 5)
+        per_category = {}
+        for preset in CC_PRESETS.values():
+            per_category[preset["category"]] = per_category.get(preset["category"], 0) + 1
+        self.assertEqual(
+            sorted(per_category), sorted(item["id"] for item in CC_CATEGORIES)
+        )
+        self.assertEqual(set(per_category.values()), {10})
+
+    def test_api_lists_every_preset_and_enhancer(self):
+        from fastapi.testclient import TestClient
+
+        from backend.app import app as api
+
+        with TestClient(api) as client:
+            body = client.get("/api/presets").json()
+        self.assertEqual(len(body["cc_presets"]), 50)
+        self.assertEqual(len(body["cc_categories"]), 5)
+        self.assertEqual(len(body["cc_enhancers"]), 6)
+        self.assertEqual({item["id"] for item in body["cc_presets"]}, set(CC_PRESETS))
+        for preset in body["cc_presets"]:
+            self.assertEqual(
+                preset["enhancers"], CC_ENHANCE_DEFAULTS.get(preset["id"], [])
+            )
+
+    def test_every_preset_builds_a_grade_chain(self):
+        for preset_id in CC_PRESETS:
+            graph = build_cc_grade_filter(preset_id, 1.0)
+            self.assertTrue(graph, preset_id)
+            self.assertIn("eq=", graph, preset_id)
+
+    def test_intensity_scales_and_clamps(self):
+        full = build_cc_grade_filter("void_contrast", 1.0)
+        half = build_cc_grade_filter("void_contrast", 0.5)
+        self.assertNotEqual(full, half)
+        self.assertIn("contrast=1.62", full)
+        self.assertIn("contrast=1.31", half)
+        self.assertEqual(build_cc_grade_filter("void_contrast", 0.0), "")
+        self.assertEqual(build_cc_grade_filter("void_contrast", -2.0), "")
+        self.assertEqual(build_cc_grade_filter("void_contrast", 4.0), full)
+        self.assertEqual(build_cc_grade_filter("void_contrast", "nonsense"), full)
+
+    def test_each_enhancer_is_opt_in_and_stackable(self):
+        base = build_cc_grade_filter("clean_montage_pro", 1.0)
+        self.assertNotIn("unsharp", base)
+        expected = {
+            "enable_4k_clarity": "unsharp=",
+            "enable_halation": "blend=all_mode=screen",
+            "enable_denoise": "hqdn3d=",
+            "enable_deband": "deband=",
+            "enable_film_grain": "noise=alls=",
+            "enable_vignette": "vignette=angle=",
+        }
+        for flag, needle in expected.items():
+            graph = build_cc_grade_filter("clean_montage_pro", 1.0, **{flag: True})
+            self.assertIn(needle, graph, flag)
+        stacked = build_cc_grade_filter(
+            "obsidian_phonk", 0.8,
+            enable_4k_clarity=0.6, enable_halation=0.5, enable_denoise=0.3,
+            enable_deband=True, enable_film_grain=0.3, enable_vignette=0.4,
+        )
+        for needle in expected.values():
+            self.assertIn(needle, stacked)
+
+    def test_all_preset_and_enhancer_graphs_compile_in_ffmpeg(self):
+        graphs = [(pid, build_cc_grade_filter(pid, 1.0)) for pid in CC_PRESETS]
+        enhancer_flags = [
+            {"enable_4k_clarity": 0.7},
+            {"enable_halation": 0.6},
+            {"enable_denoise": 0.5},
+            {"enable_deband": True},
+            {"enable_film_grain": 0.4},
+            {"enable_vignette": 0.5},
+        ]
+        for index, flags in enumerate(enhancer_flags):
+            graphs.append(
+                (
+                    f"enhancer_{index}",
+                    build_cc_grade_filter("teal_and_orange_pro", 0.9, **flags),
+                )
+            )
+        for name, graph in graphs:
+            proc = subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "color=c=red:s=128x228:r=10:d=0.2",
+                    "-vf", graph, "-frames:v", "1", "-f", "null", "-",
+                ],
+                capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(proc.returncode, 0, f"{name}: {proc.stderr[-300:]}")
+
+
+class CCPlannerMappingTests(unittest.TestCase):
+    """Natural-language prompts must map to the 50 presets + enhancer defaults."""
+
+    def test_prompt_keywords_pick_presets(self):
+        cases = {
+            "dark phonk": "obsidian_phonk",
+            "anime dream glow": "amv_dream_glow",
+            "film emulation": "kodak_portra_400",
+            "4k crystal sharp": "4k_crystal_sharp",
+            "valorant neon": "valorant_neon",
+            "teal and orange": "teal_and_orange_pro",
+        }
+        for prompt, expected in cases.items():
+            self.assertEqual(resolve_cc_preset(prompt)[0], expected, prompt)
+
+    def test_explicit_preset_beats_the_prompt(self):
+        self.assertEqual(
+            resolve_cc_preset("phonk", style="teal_and_orange_pro")[0],
+            "teal_and_orange_pro",
+        )
+
+    def test_dark_and_amv_edits_auto_enable_enhancers(self):
+        _, phonk = resolve_cc_preset("phonk")
+        self.assertIn("deband_clean", phonk)
+        self.assertIn("film_grain", phonk)
+        _, amv = resolve_cc_preset("anime")
+        self.assertIn("deband_clean", amv)
+        self.assertIn("highlight_halation", amv)
+        _, gaming = resolve_cc_preset("valorant")
+        self.assertIn("4k_clarity_enhance", gaming)
+
+    def test_prompt_can_request_an_enhancer(self):
+        _, defaults = resolve_cc_preset("clean montage with 4k enhance and deband")
+        self.assertIn("4k_clarity_enhance", defaults)
+        self.assertIn("deband_clean", defaults)
+
+
+
+
+class CCPlanRoundTripTests(unittest.TestCase):
+    """/api/render validates the plan before rendering: cc must survive it."""
+
+    @staticmethod
+    def _plan(cc):
+        return {
+            "duration": 3.0,
+            "segments": [{"start": 0.0, "end": 3.0}],
+            "cc": cc,
+        }
+
+    def test_validate_edit_plan_keeps_the_cc_block(self):
+        validated = validate_edit_plan(
+            self._plan(
+                {
+                    "preset": "teal_and_orange_pro",
+                    "intensity": 0.6,
+                    "enhancers": {"deband_clean": 1.0, "film_grain": 0.3},
+                    "explicit_preset": True,
+                    "auto_enhancers": ["vignette"],
+                }
+            ),
+            3.0,
+        )
+        block = validated["cc"]
+        self.assertEqual(block["preset"], "teal_and_orange_pro")
+        self.assertAlmostEqual(block["intensity"], 0.6)
+        self.assertEqual(block["enhancers"], {"deband_clean": 1.0, "film_grain": 0.3})
+        self.assertTrue(block["explicit_preset"])
+        self.assertEqual(block["auto_enhancers"], ["vignette"])
+
+    def test_validated_plan_reaches_the_render_filter(self):
+        from backend.core.render import _grade_filter_for_plan
+
+        validated = validate_edit_plan(
+            self._plan(
+                {
+                    "preset": "obsidian_phonk",
+                    "intensity": 0.8,
+                    "enhancers": {"deband_clean": 1.0},
+                }
+            ),
+            3.0,
+        )
+        graph = _grade_filter_for_plan(validated)
+        self.assertIn("deband=", graph)
+        self.assertIn("colorbalance=", graph)
+        self.assertIn("contrast=1.224", graph)
+
+    def test_bad_cc_values_are_sanitised_not_forwarded(self):
+        validated = validate_edit_plan(
+            self._plan(
+                {
+                    "preset": "not_a_preset",
+                    "intensity": "loud",
+                    "enhancers": {"deband": True, "bogus": 9, "vignette": 4.0},
+                    "explicit_preset": "yes",
+                }
+            ),
+            3.0,
+        )
+        block = validated["cc"]
+        self.assertEqual(block["preset"], "")
+        self.assertEqual(block["intensity"], 1.0)
+        self.assertEqual(
+            block["enhancers"], {"deband_clean": 1.0, "cinematic_vignette": 1.0}
+        )
+        self.assertFalse(block["explicit_preset"])
+
+    def test_a_cc_block_that_grades_nothing_is_dropped(self):
+        validated = validate_edit_plan(
+            self._plan(
+                {"preset": "", "intensity": 0.5, "enhancers": {"deband_clean": 0.0}}
+            ),
+            3.0,
+        )
+        self.assertNotIn("cc", validated)
+
+    def test_plans_without_cc_are_unchanged(self):
+        validated = validate_edit_plan(
+            {"duration": 3.0, "segments": [{"start": 0.0, "end": 3.0}]}, 3.0
+        )
+        self.assertNotIn("cc", validated)
 
 
 if __name__ == "__main__":

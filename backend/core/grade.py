@@ -1,9 +1,20 @@
+"""Colour grading: per-niche looks, 50 CC presets and the Enhance Suite.
+
+Three layers live here:
+
+* ``NICHE_LOOKS`` - the original five per-niche fallbacks (kept stable).
+* ``CC_PRESETS`` - the 50 most-used editor CCs, grouped in five categories and
+  scaled by a single ``intensity`` value in ``0.0 .. 1.0``.
+* ``ENHANCERS`` - six composable quality controls that stack on any preset.
+
+Presets are plain data. Every FFmpeg filter string is generated here, so the
+syntax is defined once instead of being copy-pasted per preset.
+"""
 from __future__ import annotations
 
-import math
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable, Mapping
 
 from .media import MediaError, require_binary
 
@@ -42,145 +53,692 @@ NICHE_LOOKS: dict[str, dict[str, str]] = {
     },
 }
 
-# --- 50 Most-Used CC Presets data-driven registry ---
-CC_PRESETS: dict[str, dict[str, Any]] = {
-    "obsidian_phonk": {"eq": "contrast=1.25:saturation=0.9:gamma=0.9", "colorbalance": "rs=0.03:gs=-0.02:bs=-0.03", "description": "Crushed blacks, cold steel highlights, deep micro-contrast"},
-    "midnight_teal": {"eq": "contrast=1.15:saturation=0.8:gamma=0.95", "colorbalance": "rs=-0.01:gs=0.02:bs=-0.01", "description": "Deep teal shadows, muted highlights, dark mood"},
-    "abyss_cobalt": {"eq": "contrast=1.3:saturation=0.7:gamma=0.85", "colorbalance": "rs=-0.02:gs=0.01:bs=0.03", "description": "Deep cobalt/navy shadows, crisp white peaks, low midtone saturation"},
-    "blood_moon": {"eq": "contrast=1.4:saturation=0.5:gamma=0.8", "colorbalance": "rs=0.05:gs=-0.01:bs=-0.04", "description": "Desaturated darks with deep crimson/red boost and hard contrast"},
-    "shadow_chrome": {"eq": "contrast=1.5:saturation=0.4:gamma=0.7", "colorbalance": "rs=0.01:gs=0.01:bs=0.01", "description": "Metallic silver-grey monochrome-leaning grade with sharp edge clarity"},
-    "dark_emerald_noir": {"eq": "contrast=1.2:saturation=0.6:gamma=0.8", "colorbalance": "rs=-0.02:gs=0.03:bs=-0.01", "description": "Moody forest-green shadows, desaturated skin/midtones, dark vignette"},
-    "graphite_matte": {"eq": "contrast=1.15:saturation=0.5:gamma=0.85", "colorbalance": "rs=0.0:gs=0.0:bs=0.0", "description": "Lifted charcoal blacks, flat cinematic highlights, cool grey cast"},
-    "crimson_night": {"eq": "contrast=1.35:saturation=0.6:gamma=0.75", "colorbalance": "rs=0.06:gs=-0.02:bs=-0.04", "description": "Deep black crush with warm red highlights and cold blue shadows"},
-    "cold_steel_4k": {"eq": "contrast=1.4:saturation=0.5:gamma=0.8", "colorbalance": "rs=-0.01:gs=0.02:bs=-0.01", "description": "High-clarity icy blue-grey grade built for car edits and phonk reels"},
-    "void_contrast": {"eq": "contrast=1.6:saturation=0.3:gamma=0.5", "colorbalance": "rs=0.0:gs=0.0:bs=0.0", "description": "Extreme S-curve contrast, deep blacks, isolated bright highlights"},
-    }
-# --- end CC PRESETS registry ---
 
-    "vintage_vhs_90s": {"eq": "contrast=1.0:saturation=0.5:gamma=0.85", "colorbalance": "rs=0.02:gs=-0.03:bs=0.01", "description": "Lifted faded blacks, warm amber cast, soft analog roll-off"},
-    "bleach_bypass_cinema": {"eq": "contrast=1.5:saturation=0.2:gamma=0.5", "colorbalance": "rs=0.0:gs=0.0:bs=0.0", "description": "Desaturated, gritty high-contrast silver-retention cinema look"},
-    "bw_noir_silver": {"eq": "", "colorbalance": "rs=0.0:gs=0.0:bs=0.0", "description": "High-contrast classic black-and-white with deep blacks and silver highlights"},
-    "bw_soft_documentary": {"eq": "", "colorbalance": "rs=0.0:gs=0.0:bs=0.0", "description": "Smooth tonal range monochrome with lifted film shadows"},
-    "sepia_archive": {"eq": "contrast=1.0:saturation=0.5:gamma=0.9", "colorbalance": "rs=0.05:gs=-0.03:bs=0.0", "description": "Warm antique bronze/sepia tint with soft faded edges"},
-    "retro_70s_sunfade": {"eq": "contrast=1.1:saturation=0.4:gamma=0.8", "colorbalance": "rs=0.04:gs=-0.04:bs=-0.02", "description": "Warm yellow-orange highlights, faded teal shadows, low contrast"},
-    "obsidian_phonk": {"eq": "contrast=1.25:saturation=0.9:gamma=0.9", "colorbalance": "rs=0.03:gs=-0.02:bs=-0.03", "description": "Crushed blacks, cold steel highlights, deep micro-contrast"},
-    "midnight_teal": {"eq": "contrast=1.15:saturation=0.8:gamma=0.95", "colorbalance": "rs=-0.01:gs=0.02:bs=-0.01", "description": "Deep teal shadows, muted highlights, dark mood"},
-    "abyss_cobalt": {"eq": "contrast=1.3:saturation=0.7:gamma=0.85", "colorbalance": "rs=-0.02:gs=0.01:bs=0.03", "description": "Deep cobalt/navy shadows, crisp white peaks, low midtone saturation"},
-    "blood_moon": {"eq": "contrast=1.4:saturation=0.5:gamma=0.8", "colorbalance": "rs=0.05:gs=-0.01:bs=-0.04", "description": "Desaturated darks with deep crimson/red boost and hard contrast"},
+# ---------------------------------------------------------------------------
+# CC preset registry
+# ---------------------------------------------------------------------------
+
+CC_CATEGORIES: list[dict[str, str]] = [
+    {"id": "dark_moody_phonk", "label": "Dark, Moody & Phonk"},
+    {"id": "gaming_4k", "label": "Gaming, Fragmovie & High-Contrast 4K"},
+    {"id": "anime_amv", "label": "Anime / AMV & Velocity Edits"},
+    {"id": "cinematic_social", "label": "Cinematic Reels, Vlogs & Social Viral"},
+    {"id": "film_vintage", "label": "Film Emulation, Vintage & Retro"},
+]
+
+_CATEGORY_LABELS = {item["id"]: item["label"] for item in CC_CATEGORIES}
+
+# ``eq`` values are absolute targets; ``intensity`` blends each one from its
+# neutral value (contrast 1.0, saturation 1.0, brightness 0.0, gamma 1.0).
+# ``cb`` is FFmpeg colorbalance: rs/gs/bs shadows, rm/gm/bm midtones,
+# rh/gh/bh highlights, each in -1.0 .. 1.0.
+CC_PRESETS: dict[str, dict[str, Any]] = {
+    # -- 1. Dark, Moody & Phonk ------------------------------------------------
+    "obsidian_phonk": {
+        "label": "Obsidian Phonk", "category": "dark_moody_phonk",
+        "description": "Crushed blacks, cold steel highlights, deep micro-contrast",
+        "eq": {"contrast": 1.28, "saturation": 0.88, "gamma": 0.92},
+        "cb": {"rs": 0.02, "bs": -0.02, "rh": -0.03, "bh": 0.05},
+    },
+    "midnight_teal": {
+        "label": "Midnight Teal", "category": "dark_moody_phonk",
+        "description": "Deep teal shadows, muted highlights, dark mood",
+        "eq": {"contrast": 1.15, "saturation": 0.82, "gamma": 0.96},
+        "cb": {"rs": -0.06, "gs": 0.05, "bs": 0.04, "rh": -0.02, "bh": 0.02},
+    },
+    "abyss_cobalt": {
+        "label": "Abyss Cobalt", "category": "dark_moody_phonk",
+        "description": "Deep cobalt/navy shadows, crisp white peaks, low midtone saturation",
+        "eq": {"contrast": 1.30, "saturation": 0.70, "gamma": 0.86},
+        "cb": {"rs": -0.05, "bs": 0.10, "rh": 0.01, "bh": 0.04},
+    },
+    "blood_moon": {
+        "label": "Blood Moon", "category": "dark_moody_phonk",
+        "description": "Desaturated darks with deep crimson/red boost and hard contrast",
+        "eq": {"contrast": 1.42, "saturation": 0.55, "gamma": 0.80},
+        "cb": {"rs": 0.10, "gs": -0.04, "bs": -0.06, "rh": 0.08, "bh": -0.05},
+    },
+    "shadow_chrome": {
+        "label": "Shadow Chrome", "category": "dark_moody_phonk",
+        "description": "Metallic silver-grey monochrome-leaning grade with sharp edge clarity",
+        "eq": {"contrast": 1.45, "saturation": 0.35, "gamma": 0.78},
+        "cb": {"rs": 0.01, "gs": 0.01, "bs": 0.02, "rh": 0.02, "gh": 0.02, "bh": 0.03},
+    },
+    "dark_emerald_noir": {
+        "label": "Dark Emerald Noir", "category": "dark_moody_phonk",
+        "description": "Moody forest-green shadows, desaturated skin/midtones, dark vignette",
+        "eq": {"contrast": 1.20, "saturation": 0.62, "gamma": 0.82},
+        "cb": {"rs": -0.04, "gs": 0.10, "bs": -0.02, "rh": -0.02, "gh": 0.02},
+    },
+    "graphite_matte": {
+        "label": "Graphite Matte", "category": "dark_moody_phonk",
+        "description": "Lifted charcoal blacks, flat cinematic highlights, cool grey cast",
+        "eq": {"contrast": 1.08, "brightness": 0.06, "saturation": 0.55, "gamma": 0.90},
+        "cb": {"rs": -0.02, "bs": 0.03},
+    },
+    "crimson_night": {
+        "label": "Crimson Night", "category": "dark_moody_phonk",
+        "description": "Deep black crush with warm red highlights and cold blue shadows",
+        "eq": {"contrast": 1.35, "saturation": 0.68, "gamma": 0.76},
+        "cb": {"rs": -0.06, "bs": 0.10, "rh": 0.12, "gh": -0.01, "bh": -0.04},
+    },
+    "cold_steel_4k": {
+        "label": "Cold Steel 4K", "category": "dark_moody_phonk",
+        "description": "High-clarity icy blue-grey grade built for car edits and phonk reels",
+        "eq": {"contrast": 1.36, "saturation": 0.55, "gamma": 0.84},
+        "cb": {"rs": -0.04, "bs": 0.06, "rh": -0.02, "bh": 0.06},
+    },
+    "void_contrast": {
+        "label": "Void Contrast", "category": "dark_moody_phonk",
+        "description": "Extreme S-curve contrast, deep blacks, isolated bright highlights",
+        "eq": {"contrast": 1.62, "saturation": 0.32, "gamma": 0.62},
+        "cb": {},
+    },
+
+    # -- 2. Gaming, Fragmovie & High-Contrast 4K ------------------------------
+    "valorant_neon": {
+        "label": "Valorant Neon", "category": "gaming_4k",
+        "description": "Punchy cyan/magenta separation, lifted vibrance, crisp unsharp mask",
+        "eq": {"contrast": 1.22, "saturation": 1.32},
+        "cb": {"rs": -0.02, "bs": 0.05, "rh": -0.04, "gh": 0.02, "bh": 0.08},
+    },
+    "4k_crystal_sharp": {
+        "label": "4K Crystal Sharp", "category": "gaming_4k",
+        "description": "Neutral white balance, S-curve contrast, strong local clarity",
+        "eq": {"contrast": 1.18, "saturation": 1.05, "gamma": 1.02},
+        "cb": {},
+    },
+    "hyper_saturation": {
+        "label": "Hyper Saturation", "category": "gaming_4k",
+        "description": "High-energy montage grade with rich primaries and protected whites",
+        "eq": {"contrast": 1.30, "saturation": 1.55},
+        "cb": {"rh": 0.02, "gh": 0.02, "bh": 0.02},
+    },
+    "cyber_glitch_violet": {
+        "label": "Cyber Glitch Violet", "category": "gaming_4k",
+        "description": "Electric blue/violet split-toning with high contrast",
+        "eq": {"contrast": 1.40, "saturation": 1.15},
+        "cb": {"rs": -0.05, "gs": -0.04, "bs": 0.12, "rh": 0.08, "gh": -0.03, "bh": 0.10},
+    },
+    "esports_broadcast": {
+        "label": "Esports Broadcast", "category": "gaming_4k",
+        "description": "Clean tournament-grade contrast, lifted shadow detail, crisp edges",
+        "eq": {"contrast": 1.12, "brightness": 0.03, "saturation": 1.08, "gamma": 1.05},
+        "cb": {"rs": -0.02, "bs": 0.02},
+    },
+    "warzone_tactical": {
+        "label": "Warzone Tactical", "category": "gaming_4k",
+        "description": "Gritty olive/amber desaturated combat tone with high midtone clarity",
+        "eq": {"contrast": 1.25, "saturation": 0.72, "gamma": 0.94},
+        "cb": {"rs": 0.04, "gs": 0.05, "bs": -0.05, "rm": 0.04, "gm": 0.03, "bm": -0.04},
+    },
+    "apex_vibrant": {
+        "label": "Apex Vibrant", "category": "gaming_4k",
+        "description": "Warm highlights, cool sky blues, high dynamic pop",
+        "eq": {"contrast": 1.24, "saturation": 1.28},
+        "cb": {"rs": -0.03, "bs": 0.06, "rh": 0.08, "gh": 0.03, "bh": -0.06},
+    },
+    "neon_overdrive": {
+        "label": "Neon Overdrive", "category": "gaming_4k",
+        "description": "Boosted cyan, lime, and magenta accents for fast-paced fragmovies",
+        "eq": {"contrast": 1.35, "saturation": 1.45},
+        "cb": {"rs": -0.06, "gs": 0.06, "bs": 0.10, "rh": 0.02, "gh": 0.10, "bh": -0.02},
+    },
+    "ultra_hdr_pop": {
+        "label": "Ultra HDR Pop", "category": "gaming_4k",
+        "description": "Simulated HDR tone-mapping with deep shadows and glowing highlights",
+        "eq": {"contrast": 1.50, "saturation": 1.20, "gamma": 0.88},
+        "cb": {"rs": -0.02, "bs": 0.02, "rh": 0.04, "gh": 0.03, "bh": 0.04},
+    },
+    "clean_montage_pro": {
+        "label": "Clean Montage Pro", "category": "gaming_4k",
+        "description": "Balanced natural colors with extra punch and micro-contrast",
+        "eq": {"contrast": 1.15, "brightness": 0.02, "saturation": 1.12},
+        "cb": {},
+    },
+
+    # -- 3. Anime / AMV & Velocity Edits --------------------------------------
+    "amv_dream_glow": {
+        "label": "AMV Dream Glow", "category": "anime_amv",
+        "description": "Soft highlight bloom, pastel-boosted highlights, deep ink blacks",
+        "eq": {"contrast": 1.12, "saturation": 1.25, "gamma": 1.06},
+        "cb": {"rh": 0.05, "gh": 0.02, "bh": 0.06},
+    },
+    "sakura_warmth": {
+        "label": "Sakura Warmth", "category": "anime_amv",
+        "description": "Soft pink/magenta highlight tint, warm golden midtones, smooth roll-off",
+        "eq": {"contrast": 1.08, "saturation": 1.18, "gamma": 1.05},
+        "cb": {"rm": 0.06, "gm": -0.01, "bm": 0.02, "rh": 0.07, "gh": 0.01, "bh": 0.03},
+    },
+    "emerald_aura": {
+        "label": "Emerald Aura", "category": "anime_amv",
+        "description": "Rich emerald/jade greens with warm skin preservation and crisp line contrast",
+        "eq": {"contrast": 1.25, "saturation": 1.30},
+        "cb": {"rm": -0.02, "gm": 0.08, "rh": 0.02, "gh": 0.05},
+    },
+    "velvet_violet": {
+        "label": "Velvet Violet", "category": "anime_amv",
+        "description": "Deep purple shadows, luminous lavender highlights, glossy contrast curve",
+        "eq": {"contrast": 1.30, "saturation": 1.15, "gamma": 0.92},
+        "cb": {"rs": 0.02, "gs": -0.05, "bs": 0.10, "rh": 0.06, "bh": 0.08},
+    },
+    "manga_ink_contrast": {
+        "label": "Manga Ink Contrast", "category": "anime_amv",
+        "description": "Ultra-crisp line contrast, selective color pop, deep black point",
+        "eq": {"contrast": 1.55, "saturation": 1.10, "gamma": 0.85},
+        "cb": {},
+    },
+    "shonen_fire": {
+        "label": "Shonen Fire", "category": "anime_amv",
+        "description": "Fiery orange/gold highlights, deep warm shadows, high-impact contrast",
+        "eq": {"contrast": 1.40, "saturation": 1.35, "gamma": 0.90},
+        "cb": {"rs": 0.06, "bs": -0.05, "rh": 0.14, "gh": 0.04, "bh": -0.08},
+    },
+    "icy_katana": {
+        "label": "Icy Katana", "category": "anime_amv",
+        "description": "Crisp cyan/white highlights, desaturated background tones, sharp edges",
+        "eq": {"contrast": 1.30, "saturation": 0.85, "gamma": 0.94},
+        "cb": {"rs": -0.03, "bs": 0.10, "rh": -0.02, "gh": 0.02, "bh": 0.08},
+    },
+    "sunset_nostalgia_amv": {
+        "label": "Sunset Nostalgia AMV", "category": "anime_amv",
+        "description": "Warm amber-pink gradient cast with soft lifted shadows",
+        "eq": {"contrast": 1.10, "brightness": 0.04, "saturation": 1.10, "gamma": 1.02},
+        "cb": {"rm": 0.07, "bm": -0.02, "rh": 0.10, "gh": 0.02, "bh": -0.05},
+    },
+    "cyber_tokyo_night": {
+        "label": "Cyber Tokyo Night", "category": "anime_amv",
+        "description": "Neon pink/cyan night city split-tone with deep contrast",
+        "eq": {"contrast": 1.42, "saturation": 1.28, "gamma": 0.88},
+        "cb": {"rs": -0.05, "gs": -0.04, "bs": 0.12, "rh": 0.12, "bh": 0.10},
+    },
+    "pastel_cloud": {
+        "label": "Pastel Cloud", "category": "anime_amv",
+        "description": "Airy lifted shadows, soft candy highlights, gentle low contrast",
+        "eq": {"contrast": 1.02, "brightness": 0.08, "saturation": 1.05, "gamma": 1.12},
+        "cb": {"rh": 0.05, "gh": 0.02, "bh": 0.05},
+    },
+
+    # -- 4. Cinematic Reels, Vlogs & Social Viral -----------------------------
+    "teal_and_orange_pro": {
+        "label": "Teal & Orange Pro", "category": "cinematic_social",
+        "description": "Blockbuster skin-tone isolation with cool cyan shadows",
+        "eq": {"contrast": 1.20, "saturation": 1.05},
+        "cb": {"rs": -0.06, "bs": 0.07, "rh": 0.10, "gh": 0.03, "bh": -0.06},
+    },
+    "clean_luxury_reel": {
+        "label": "Clean Luxury Reel", "category": "cinematic_social",
+        "description": "Bright, airy exposure, clean whites, subtle warm skin glow",
+        "eq": {"contrast": 1.06, "brightness": 0.06, "saturation": 1.0, "gamma": 1.04},
+        "cb": {"rh": 0.03, "gh": 0.02, "bh": 0.01},
+    },
+    "golden_hour_glow": {
+        "label": "Golden Hour Glow", "category": "cinematic_social",
+        "description": "Rich warm sunset tones, creamy highlights, soft shadow warmth",
+        "eq": {"contrast": 1.10, "brightness": 0.03, "saturation": 1.15, "gamma": 1.03},
+        "cb": {"rm": 0.07, "gm": 0.03, "bm": -0.04, "rh": 0.09, "gh": 0.04, "bh": -0.05},
+    },
+    "moody_travel_vlog": {
+        "label": "Moody Travel Vlog", "category": "cinematic_social",
+        "description": "Earthy desaturated greens, warm amber skin tones, rich contrast",
+        "eq": {"contrast": 1.28, "saturation": 0.86, "gamma": 0.94},
+        "cb": {"rs": 0.02, "gs": 0.03, "bs": -0.03, "rh": 0.04, "gh": 0.02, "bh": -0.02},
+    },
+    "arctic_clean": {
+        "label": "Arctic Clean", "category": "cinematic_social",
+        "description": "Crisp cool whites, clean blues, high clarity for tech/desk/car reels",
+        "eq": {"contrast": 1.15, "brightness": 0.05, "saturation": 0.90, "gamma": 1.02},
+        "cb": {"rs": -0.02, "bs": 0.05, "rh": -0.01, "bh": 0.04},
+    },
+    "warm_coffee_aesthetic": {
+        "label": "Warm Coffee Aesthetic", "category": "cinematic_social",
+        "description": "Cozy brown/amber midtones, soft lifted blacks, gentle contrast",
+        "eq": {"contrast": 1.08, "brightness": 0.03, "saturation": 0.95, "gamma": 1.04},
+        "cb": {"rm": 0.08, "gm": 0.03, "bm": -0.05, "rh": 0.04, "bh": -0.03},
+    },
+    "sunset_drive": {
+        "label": "Sunset Drive", "category": "cinematic_social",
+        "description": "Warm magenta-orange highlights with deep indigo shadows",
+        "eq": {"contrast": 1.30, "saturation": 1.15, "gamma": 0.90},
+        "cb": {"rs": 0.02, "bs": 0.10, "rh": 0.12, "gh": 0.02, "bh": -0.05},
+    },
+    "editorial_fashion": {
+        "label": "Editorial Fashion", "category": "cinematic_social",
+        "description": "Neutral-cool skin tones, high-fashion contrast, clean highlights",
+        "eq": {"contrast": 1.32, "saturation": 0.72, "gamma": 0.96},
+        "cb": {"rs": -0.02, "bs": 0.04, "rh": 0.01, "gh": 0.02, "bh": 0.03},
+    },
+    "tropical_aqua": {
+        "label": "Tropical Aqua", "category": "cinematic_social",
+        "description": "Vibrant turquoise/aqua blues and lush warm greens for travel clips",
+        "eq": {"contrast": 1.18, "saturation": 1.35},
+        "cb": {"rs": -0.04, "gs": 0.06, "bs": 0.09, "gh": 0.04, "bh": 0.02},
+    },
+    "soft_portrait_skin": {
+        "label": "Soft Portrait Skin", "category": "cinematic_social",
+        "description": "Smooth highlight roll-off, natural warm skin tones, subtle contrast",
+        "eq": {"contrast": 1.05, "brightness": 0.04, "saturation": 1.02, "gamma": 1.06},
+        "cb": {"rm": 0.04, "gm": 0.02, "rh": 0.03, "gh": 0.02, "bh": 0.01},
+    },
+
+    # -- 5. Film Emulation, Vintage & Retro -----------------------------------
+    "kodak_gold_2383": {
+        "label": "Kodak Gold 2383", "category": "film_vintage",
+        "description": "Classic warm golden highlights, rich teal-green shadows",
+        "eq": {"contrast": 1.15, "saturation": 1.08},
+        "cb": {"rs": -0.03, "gs": 0.02, "bs": 0.03, "rm": 0.05, "gm": 0.03, "bm": -0.04,
+               "rh": 0.05, "gh": 0.03, "bh": -0.03},
+    },
+    "kodak_portra_400": {
+        "label": "Kodak Portra 400", "category": "film_vintage",
+        "description": "Natural pastel skin tones, soft contrast, warm airy highlights",
+        "eq": {"contrast": 1.06, "brightness": 0.03, "saturation": 0.98, "gamma": 1.05},
+        "cb": {"rm": 0.04, "gm": 0.02, "bm": 0.01, "rh": 0.03, "gh": 0.02},
+    },
+    "cinestill_800t": {
+        "label": "CineStill 800T", "category": "film_vintage",
+        "description": "Cool tungsten shadows with warm red/amber halation-friendly highlights",
+        "eq": {"contrast": 1.18, "saturation": 0.92, "gamma": 0.96},
+        "cb": {"rs": -0.05, "bs": 0.08, "rh": 0.10, "gh": 0.02, "bh": -0.04},
+    },
+    "fuji_superia_400": {
+        "label": "Fuji Superia 400", "category": "film_vintage",
+        "description": "Crisp greens, slightly magenta shadows, nostalgic film contrast",
+        "eq": {"contrast": 1.20, "saturation": 1.06},
+        "cb": {"rs": 0.03, "gs": 0.02, "bs": -0.02, "rm": -0.02, "gm": 0.05},
+    },
+    "vintage_vhs_90s": {
+        "label": "Vintage VHS 90s", "category": "film_vintage",
+        "description": "Lifted faded blacks, warm amber cast, soft analog roll-off",
+        "eq": {"contrast": 1.02, "brightness": 0.07, "saturation": 0.82, "gamma": 1.10},
+        "cb": {"rm": 0.06, "gm": 0.02, "bm": -0.04, "rh": 0.05, "bh": -0.02},
+    },
+    "bleach_bypass_cinema": {
+        "label": "Bleach Bypass Cinema", "category": "film_vintage",
+        "description": "Desaturated, gritty high-contrast silver-retention cinema look",
+        "eq": {"contrast": 1.55, "saturation": 0.30, "gamma": 0.72},
+        "cb": {},
+    },
+    "bw_noir_silver": {
+        "label": "BW Noir Silver", "category": "film_vintage",
+        "description": "High-contrast classic black-and-white with deep blacks and silver highlights",
+        "eq": {"contrast": 1.50, "saturation": 0.0, "gamma": 0.80},
+        "cb": {},
+    },
+    "bw_soft_documentary": {
+        "label": "BW Soft Documentary", "category": "film_vintage",
+        "description": "Smooth tonal range monochrome with lifted film shadows",
+        "eq": {"contrast": 1.08, "brightness": 0.05, "saturation": 0.0, "gamma": 1.08},
+        "cb": {},
+    },
+    "sepia_archive": {
+        "label": "Sepia Archive", "category": "film_vintage",
+        "description": "Warm antique bronze/sepia tint with soft faded edges",
+        "eq": {"contrast": 1.05, "saturation": 0.0, "gamma": 1.02},
+        "cb": {"rm": 0.10, "gm": 0.04, "bm": -0.07, "rh": 0.08, "gh": 0.03, "bh": -0.05},
+    },
+    "retro_70s_sunfade": {
+        "label": "Retro 70s Sunfade", "category": "film_vintage",
+        "description": "Warm yellow-orange highlights, faded teal shadows, low contrast",
+        "eq": {"contrast": 1.0, "brightness": 0.06, "saturation": 0.78, "gamma": 1.08},
+        "cb": {"rs": -0.02, "gs": 0.04, "bs": 0.06, "rh": 0.10, "gh": 0.06, "bh": -0.06},
+    },
+}
+
+DEFAULT_CC_PRESET = "obsidian_phonk"
+
+_EQ_NEUTRAL = {"contrast": 1.0, "brightness": 0.0, "saturation": 1.0, "gamma": 1.0}
+_EQ_ORDER = ("contrast", "brightness", "saturation", "gamma")
+_CB_ORDER = ("rs", "gs", "bs", "rm", "gm", "bm", "rh", "gh", "bh")
+
+
+# ---------------------------------------------------------------------------
+# Enhance Suite
+# ---------------------------------------------------------------------------
+
+ENHANCERS: dict[str, dict[str, Any]] = {
+    "4k_clarity_enhance": {
+        "label": "4K Clarity", "kind": "amount", "default": 0.6,
+        "description": "Multi-scale unsharp mask + micro-contrast for a crisp 4K feel",
+    },
+    "highlight_halation": {
+        "label": "Glow / Halation", "kind": "amount", "default": 0.45,
+        "description": "Soft warm highlight bloom (gblur + screen blend)",
+    },
+    "denoise_smooth": {
+        "label": "Denoise", "kind": "amount", "default": 0.35,
+        "description": "Light hqdn3d denoise for compressed social/anime footage",
+    },
+    "deband_clean": {
+        "label": "Deband", "kind": "bool", "default": 1.0,
+        "description": "FFmpeg deband to kill banding in dark gradients",
+    },
+    "film_grain": {
+        "label": "Film Grain", "kind": "amount", "default": 0.25,
+        "description": "Organic luminance grain for film/vintage CCs",
+    },
+    "cinematic_vignette": {
+        "label": "Vignette", "kind": "amount", "default": 0.35,
+        "description": "Smooth edge darkening to focus attention on the subject",
+    },
+}
+
+ENHANCER_ORDER = (
+    "denoise_smooth",
+    "deband_clean",
+    "4k_clarity_enhance",
+    "highlight_halation",
+    "film_grain",
+    "cinematic_vignette",
+)
+
+# Short aliases accepted from plans, prompts and the API.
+_ENHANCER_ALIASES = {
+    "4k": "4k_clarity_enhance",
+    "4k_clarity": "4k_clarity_enhance",
+    "clarity": "4k_clarity_enhance",
+    "sharp": "4k_clarity_enhance",
+    "halation": "highlight_halation",
+    "glow": "highlight_halation",
+    "denoise": "denoise_smooth",
+    "deband": "deband_clean",
+    "grain": "film_grain",
+    "film_grain": "film_grain",
+    "vignette": "cinematic_vignette",
+}
+
+
+def canonical_enhancer(name: str) -> str:
+    """Map a short enhancer alias to its canonical key (or return it unchanged)."""
+    key = str(name or "").strip().lower()
+    if key in ENHANCERS:
+        return key
+    return _ENHANCER_ALIASES.get(key, key)
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
 
 def _clamp_intensity(intensity: float | None = None) -> float:
-    if intensity is None or intensity == 1.0:
+    """Clamp an intensity to ``0.0 .. 1.0`` (``None`` means full strength)."""
+    if intensity is None:
         return 1.0
     try:
-        val = float(intensity)
+        value = float(intensity)
     except (TypeError, ValueError):
-        val = 1.0
-    return max(0.0, min(1.0, val))
+        return 1.0
+    if value != value:  # NaN
+        return 1.0
+    return max(0.0, min(1.0, value))
+
+
+def _fmt(number: float) -> str:
+    text = f"{float(number):.4f}".rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def _blend(target: float, neutral: float, intensity: float) -> float:
+    return neutral + (float(target) - neutral) * intensity
+
+
+def _enhancer_amount(value: Any, default: float) -> float:
+    """Accept ``True``/``False``/``None`` or a ``0..1`` slider value."""
+    if value is None or value is False:
+        return 0.0
+    if value is True:
+        return _clamp_intensity(default)
+    try:
+        return _clamp_intensity(float(value))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def get_cc_preset(preset_id: str | None) -> dict[str, Any]:
+    """Return a preset by id, falling back to the default preset."""
+    return CC_PRESETS.get(str(preset_id or ""), CC_PRESETS[DEFAULT_CC_PRESET])
+
+
+def is_cc_preset(preset_id: str | None) -> bool:
+    return str(preset_id or "") in CC_PRESETS
+
+
+def get_cc_preset_params(preset_id: str = DEFAULT_CC_PRESET) -> dict[str, Any]:
+    """Return the raw data for one preset (never ``None``)."""
+    return dict(get_cc_preset(preset_id))
+
+
+def cc_preset_ids() -> list[str]:
+    return list(CC_PRESETS)
+
+
+def list_cc_categories() -> list[dict[str, Any]]:
+    """Categories with the preset ids that belong to each one."""
+    grouped: dict[str, list[str]] = {item["id"]: [] for item in CC_CATEGORIES}
+    for preset_id, preset in CC_PRESETS.items():
+        grouped.setdefault(str(preset.get("category")), []).append(preset_id)
+    return [
+        {"id": item["id"], "label": item["label"], "presets": grouped.get(item["id"], [])}
+        for item in CC_CATEGORIES
+    ]
+
+
+def list_cc_presets() -> list[dict[str, Any]]:
+    """Return the 50 presets for the API/UI, in category order."""
+    order = {item["id"]: index for index, item in enumerate(CC_CATEGORIES)}
+    presets = [
+        {
+            "id": preset_id,
+            "label": str(preset.get("label") or preset_id.replace("_", " ").title()),
+            "category": str(preset.get("category") or ""),
+            "category_label": _CATEGORY_LABELS.get(str(preset.get("category")), "Other"),
+            "description": str(preset.get("description") or ""),
+            "enhancers": [],
+        }
+        for preset_id, preset in CC_PRESETS.items()
+    ]
+    presets.sort(key=lambda item: (order.get(item["category"], 99), item["id"]))
+    return presets
+
 
 def _base_cc_filter(preset_id: str, intensity: float) -> str:
-    preset = CC_PRESETS.get(preset_id, CC_PRESETS["obsidian_phonk"])
-    intensity = _clamp_intensity(intensity)
+    """Build the plain comma chain for one preset at the given intensity."""
+    preset = get_cc_preset(preset_id)
+    k = _clamp_intensity(intensity)
+    if k <= 0.0:
+        return ""
     parts: list[str] = []
-    eq_str = preset.get("eq", "")
-    if eq_str:
-        eq_parts = []
-        for token in eq_str.split(":"):
-            if "=" in token:
-                key, val = token.split("=", 1)
-                try:
-                    num = float(val) * intensity
-                    eq_parts.append(f"{key}={num}")
-                except ValueError:
-                    eq_parts.append(token)
-            else:
-                eq_parts.append(token)
-        parts.append(f"eq={':'.join(eq_parts)}")
-    cb_str = preset.get("colorbalance", "")
-    if cb_str:
-        cb_parts = []
-        for token in cb_str.split(":"):
-            if "=" in token:
-                key, val = token.split("=", 1)
-                try:
-                    num = float(val) * intensity
-                    cb_parts.append(f"{key}={num}")
-                except ValueError:
-                    cb_parts.append(token)
-            else:
-                cb_parts.append(token)
-        parts.append(f"colorbalance={':'.join(cb_parts)}")
+
+    eq_src: Mapping[str, Any] = preset.get("eq") or {}
+    eq_parts = [
+        f"{key}={_fmt(_blend(eq_src[key], _EQ_NEUTRAL[key], k))}"
+        for key in _EQ_ORDER
+        if key in eq_src
+    ]
+    if eq_parts:
+        parts.append("eq=" + ":".join(eq_parts))
+
+    cb_src: Mapping[str, Any] = preset.get("cb") or {}
+    cb_parts = [
+        f"{key}={_fmt(_blend(cb_src[key], 0.0, k))}"
+        for key in _CB_ORDER
+        if key in cb_src and float(cb_src[key]) != 0.0
+    ]
+    if cb_parts:
+        parts.append("colorbalance=" + ":".join(cb_parts))
+
     return ",".join(parts)
 
-def _4k_clarity_enhance(intensity: float) -> str:
-    k = _clamp_intensity(intensity)
+
+def _4k_clarity_filter(amount: float) -> str:
+    if amount <= 0.0:
+        return ""
+    coarse = 0.4 + 1.1 * amount
+    fine = 0.2 + 0.6 * amount
+    return f"unsharp=5:5:{_fmt(coarse)}:5:5:0,unsharp=3:3:{_fmt(fine)}:3:3:0"
+
+
+def _halation_filter(amount: float) -> str:
+    if amount <= 0.0:
+        return ""
+    sigma = 6.0 + 14.0 * amount
+    opacity = 0.12 + 0.5 * amount
     return (
-        f"unsharp_mask=5:5:{2 * k + 0.5}:{2 * k + 0.5}"
-        f",unsharp_mask=5:5:{4 * k + 1.0}:{4 * k + 1.0}"
+        "split[hl_base][hl_blur];"
+        f"[hl_blur]gblur=sigma={_fmt(sigma)}[hl_glow];"
+        f"[hl_base][hl_glow]blend=all_mode=screen:all_opacity={_fmt(opacity)}"
     )
 
-def _highlight_halation(intensity: float) -> str:
-    k = _clamp_intensity(intensity)
-    return (
-        f"colorchannelmixer=1.3:{0.7*k}:{0.5*k}:0:0.3:{0.4*k}:0.3*k:0:0.3:{0.4*k}:0.3*k:0,"
-        f"gblur=sigma={4 * k},"
-        f"blend= mode=screen"
-    )
 
-def _denoise_smooth(intensity: float) -> str:
-    k = _clamp_intensity(intensity)
-    return f"hqdn3d={3 * k + 1}:{3 * k + 1}:{6 * k + 3}:{6 * k + 3}"
+def _denoise_filter(amount: float) -> str:
+    if amount <= 0.0:
+        return ""
+    luma = 1.0 + 2.5 * amount
+    chroma = 3.0 + 5.0 * amount
+    return f"hqdn3d={_fmt(luma)}:{_fmt(luma)}:{_fmt(chroma)}:{_fmt(chroma)}"
 
-def _deband_clean() -> str:
-    return "deband"
 
-def _film_grain(intensity: float) -> str:
-    k = _clamp_intensity(intensity)
-    return f"noise=alls={10 * k}:allf=t"
+def _deband_filter() -> str:
+    return "deband=1thr=0.02:2thr=0.02:3thr=0.02:range=16"
 
-def _cinematic_vignette(intensity: float) -> str:
-    k = _clamp_intensity(intensity)
-    return f"vignette=D={0.5 * k}:I={0.8 * k}"
+
+def _film_grain_filter(amount: float) -> str:
+    if amount <= 0.0:
+        return ""
+    strength = 2.0 + 12.0 * amount
+    return f"noise=alls={int(round(strength))}:allf=t+u"
+
+
+def _vignette_filter(amount: float) -> str:
+    if amount <= 0.0:
+        return ""
+    # Smaller lens angle = wider vignette = stronger darkening, so start at the
+    # FFmpeg default (PI/5) and tighten toward PI/2.8 at full strength.
+    angle = 5.0 - 2.2 * amount
+    return f"vignette=angle=PI/{_fmt(angle)}"
+
+
+# ---------------------------------------------------------------------------
+# Public builders
+# ---------------------------------------------------------------------------
 
 def build_cc_grade_filter(
-    preset_id: str = "obsidian_phonk",
+    preset_id: str = DEFAULT_CC_PRESET,
     intensity: float = 1.0,
     *,
-    enable_4k_clarity: bool = False,
-    enable_halation: bool = False,
-    enable_denoise: bool = True,
-    enable_deband: bool = False,
-    enable_film_grain: bool = False,
-    enable_vignette: bool = False,
+    enable_4k_clarity: Any = False,
+    enable_halation: Any = False,
+    enable_denoise: Any = False,
+    enable_deband: Any = False,
+    enable_film_grain: Any = False,
+    enable_vignette: Any = False,
 ) -> str:
-    intensity = _clamp_intensity(intensity)
-    filter_parts: list[str] = []
+    """Return one FFmpeg filter chain for a CC preset plus Enhance Suite parts.
 
-    if enable_denoise:
-        filter_parts.append(_denoise_smooth(intensity))
+    ``intensity`` (``0.0 .. 1.0``) scales the grade toward neutral. Each
+    enhancer accepts ``True``/``False`` or a ``0.0 .. 1.0`` amount; ``True``
+    uses the enhancer's default strength. A graph is only as long as the parts
+    that were actually enabled, so ``""`` means "no processing".
+    """
+    k = _clamp_intensity(intensity)
+    chain: list[str] = []
 
-    base = _base_cc_filter(preset_id, intensity)
+    denoise = _enhancer_amount(enable_denoise, ENHANCERS["denoise_smooth"]["default"])
+    clarity = _enhancer_amount(enable_4k_clarity, ENHANCERS["4k_clarity_enhance"]["default"])
+    halation = _enhancer_amount(enable_halation, ENHANCERS["highlight_halation"]["default"])
+    grain = _enhancer_amount(enable_film_grain, ENHANCERS["film_grain"]["default"])
+    vignette = _enhancer_amount(enable_vignette, ENHANCERS["cinematic_vignette"]["default"])
+    deband = _enhancer_amount(enable_deband, ENHANCERS["deband_clean"]["default"]) > 0.0
+
+    # Denoise first so later sharpening does not amplify compression noise.
+    if denoise:
+        chain.append(_denoise_filter(denoise))
+
+    base = _base_cc_filter(preset_id, k)
     if base:
-        filter_parts.append(base)
+        chain.append(base)
 
-    if enable_4k_clarity:
-        filter_parts.append(_4k_clarity_enhance(intensity))
+    if deband:
+        chain.append(_deband_filter())
+    if clarity:
+        chain.append(_4k_clarity_filter(clarity))
+    if halation:
+        chain.append(_halation_filter(halation))
+    if grain:
+        chain.append(_film_grain_filter(grain))
+    if vignette:
+        chain.append(_vignette_filter(vignette))
 
-    if enable_halation:
-        filter_parts.append(_highlight_halation(intensity))
+    return ",".join(part for part in chain if part)
 
-    if enable_deband:
-        filter_parts.append(_deband_clean())
 
-    if enable_film_grain:
-        filter_parts.append(_film_grain(intensity))
+def apply_cc_grade(
+    input_video: str | Path,
+    output_video: str | Path,
+    preset_id: str = DEFAULT_CC_PRESET,
+    intensity: float = 1.0,
+    *,
+    enhancers: Iterable[str] | None = None,
+    **enhancer_amounts: Any,
+) -> dict[str, Any]:
+    """Render ``input_video`` through a CC preset + enhancers with FFmpeg."""
+    require_binary("ffmpeg")
+    source = Path(input_video)
+    destination = Path(output_video)
+    if not source.exists():
+        raise MediaError(f"Input does not exist: {source}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
 
-    if enable_vignette:
-        filter_parts.append(_cinematic_vignette(intensity))
+    enabled = {canonical_enhancer(name) for name in (enhancers or ())}
+    flags: dict[str, Any] = {
+        "enable_denoise": "denoise_smooth" in enabled,
+        "enable_deband": "deband_clean" in enabled,
+        "enable_4k_clarity": "4k_clarity_enhance" in enabled,
+        "enable_halation": "highlight_halation" in enabled,
+        "enable_film_grain": "film_grain" in enabled,
+        "enable_vignette": "cinematic_vignette" in enabled,
+    }
+    for key, value in enhancer_amounts.items():
+        key = canonical_enhancer(key)
+        if key in ("denoise_smooth",):
+            flags["enable_denoise"] = value
+        elif key in ENHANCERS:
+            flags[f"enable_{key}"] = value
 
-    return ",".join(filter_parts)
+    graph = build_cc_grade_filter(preset_id, intensity, **flags)
+    if not graph:
+        raise MediaError("Nothing to grade: intensity is 0 and no enhancers are on.")
 
-def _has_cube_lut(lut_path: str) -> bool:
+    cmd = [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-i", str(source),
+        "-vf", graph,
+        "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+        "-c:a", "copy",
+        str(destination),
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+    except subprocess.TimeoutExpired as exc:
+        raise MediaError("CC grade encode timed out") from exc
+    if proc.returncode != 0:
+        raise MediaError(f"CC grade encode failed: {(proc.stderr or '').strip()[-400:]}")
+    if not destination.exists() or destination.stat().st_size == 0:
+        raise MediaError("CC grade did not produce output")
 
+    return {
+        "cc_preset": preset_id,
+        "intensity": _clamp_intensity(intensity),
+        "enhancers": sorted(enabled),
+        "filter": graph,
+        "output": str(destination),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Legacy per-niche grade (unchanged behaviour)
+# ---------------------------------------------------------------------------
 
 def _has_cube_lut(lut_path: str) -> bool:
     """Check if a .cube LUT file exists."""
@@ -188,7 +746,7 @@ def _has_cube_lut(lut_path: str) -> bool:
 
 
 def _cube_to_ffmpeg_eq(lut_path: str) -> str:
-    """Convert a .cube LUT to FFmpeg lut3d filter string.
+    """Convert a .cube LUT path to an FFmpeg lut3d filter string.
 
     Returns an empty string if the LUT file doesn't exist.
     """
@@ -260,7 +818,6 @@ def apply_niche_look(
     input_video = Path(input_video)
     output_video = Path(output_video)
     output_video.parent.mkdir(parents=True, exist_ok=True)
-    look = NICHE_LOOKS.get(style, NICHE_LOOKS["cinematic_luxury"])
     lut_used = _has_cube_lut(lut_path)
     filter_graph = build_grade_filter(
         style, lut_path,
@@ -284,8 +841,8 @@ def apply_niche_look(
     ]
     try:
         subprocess.run(cmd, capture_output=True, timeout=600)
-    except subprocess.TimeoutExpired:
-        raise MediaError("Grade encode timed out")
+    except subprocess.TimeoutExpired as exc:
+        raise MediaError("Grade encode timed out") from exc
 
     if not output_video.exists() or output_video.stat().st_size == 0:
         raise MediaError("Grade did not produce output")
@@ -323,9 +880,22 @@ def list_niche_looks() -> list[dict[str, str]]:
 __all__ = [
     "NICHE_LOOKS",
     "CC_PRESETS",
+    "CC_CATEGORIES",
+    "DEFAULT_CC_PRESET",
+    "ENHANCERS",
+    "ENHANCER_ORDER",
+    "build_grade_filter",
     "build_cc_grade_filter",
+    "apply_niche_look",
     "apply_cc_grade",
+    "canonical_enhancer",
+    "cc_preset_ids",
+    "get_cc_preset",
     "get_cc_preset_params",
+    "get_niche_look_params",
+    "is_cc_preset",
+    "list_cc_categories",
     "list_cc_presets",
+    "list_niche_looks",
     "_clamp_intensity",
 ]

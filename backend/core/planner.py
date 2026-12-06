@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any, Sequence
 
+from .grade import CC_PRESETS, ENHANCERS, canonical_enhancer
 from .media import MediaError
 
 # ---------------------------------------------------------------------------
@@ -150,6 +151,34 @@ CC_PRESET_KEYWORDS: dict[str, str] = {
     "bw soft": "bw_soft_documentary",
     "sepia": "sepia_archive",
     "retro 70s": "retro_70s_sunfade",
+    "sunfade": "retro_70s_sunfade",
+    # Extra natural-language aliases
+    "fragmovie": "valorant_neon",
+    "frag movie": "valorant_neon",
+    "tournament": "esports_broadcast",
+    "viral reel": "clean_luxury_reel",
+    "instagram reel": "clean_luxury_reel",
+    "tech reel": "arctic_clean",
+    "car edit": "cold_steel_4k",
+    "vlog": "moody_travel_vlog",
+    "travel": "moody_travel_vlog",
+    "portrait": "soft_portrait_skin",
+    "fashion": "editorial_fashion",
+    "aesthetic": "warm_coffee_aesthetic",
+    "anime glow": "amv_dream_glow",
+    "dream glow": "amv_dream_glow",
+    "velocity edit": "manga_ink_contrast",
+    "film look": "kodak_gold_2383",
+    "film emulation": "kodak_portra_400",
+    "film": "kodak_portra_400",
+    "vhs": "vintage_vhs_90s",
+    "black and white": "bw_noir_silver",
+    "monochrome": "bw_noir_silver",
+    "noir": "bw_noir_silver",
+    "vintage": "retro_70s_sunfade",
+    "retro": "retro_70s_sunfade",
+    "cinestill": "cinestill_800t",
+    "halation film": "cinestill_800t",
 }
 
 # --- CC Enhance Suite defaults per preset ---
@@ -211,6 +240,32 @@ CC_ENHANCE_DEFAULTS: dict[str, list[str]] = {
     "retro_70s_sunfade": ["film_grain", "vignette"],
 }
 
+# Prompt phrases that switch an enhancer on whatever preset was chosen.
+CC_ENHANCE_KEYWORDS: dict[str, str] = {
+    "4k enhance": "4k_clarity_enhance",
+    "4k clarity": "4k_clarity_enhance",
+    "4k sharp": "4k_clarity_enhance",
+    "sharp": "4k_clarity_enhance",
+    "clarity": "4k_clarity_enhance",
+    "glow": "halation",
+    "halation": "halation",
+    "bloom": "halation",
+    "denoise": "denoise_smooth",
+    "clean noise": "denoise_smooth",
+    "deband": "deband_clean",
+    "banding": "deband_clean",
+    "grain": "film_grain",
+    "filmic grain": "film_grain",
+    "vignette": "cinematic_vignette",
+    "edge dark": "cinematic_vignette",
+}
+
+# Canonical order so plans and tests are deterministic.
+CC_ENHANCE_ORDER: list[str] = [
+    "denoise_smooth", "deband_clean", "4k_clarity_enhance",
+    "highlight_halation", "film_grain", "cinematic_vignette",
+]
+
 
 def resolve_cc_preset(prompt: str | None = None, style: str | None = None, niche: str | None = None) -> tuple[str, dict[str, list[str]]]:
     """Resolve a CC preset ID and automatic enhancer defaults from user input.
@@ -220,22 +275,36 @@ def resolve_cc_preset(prompt: str | None = None, style: str | None = None, niche
     be auto-enabled for the selected preset's category.
     """
     text = (prompt or "").lower() if prompt else ""
-    # Check for explicit style override
-    if style:
-        preset_id = style
-    elif niche:
-        preset_id = niche
-    else:
-        # Keyword search: longer/more specific keywords first
-        keywords_sorted = sorted(CC_PRESET_KEYWORDS.keys(), key=len, reverse=True)
-        for kw in keywords_sorted:
-            if kw in text:
-                preset_id = CC_PRESET_KEYWORDS[kw]
+
+    def _match_keyword(source: str) -> str | None:
+        # Longer/more specific keywords win.
+        for keyword in sorted(CC_PRESET_KEYWORDS, key=len, reverse=True):
+            if keyword in source:
+                return CC_PRESET_KEYWORDS[keyword]
+        return None
+
+    preset_id = ""
+    # An explicit id wins, but a prompt phrase still decides when the id is bogus.
+    for explicit in (style, niche):
+        candidate = (explicit or "").strip()
+        if candidate in CC_PRESETS:
+            preset_id = candidate
+            break
+        if candidate:
+            preset_id = _match_keyword(candidate.lower()) or ""
+            if preset_id:
                 break
-        else:
-            preset_id = "obsidian_phonk"  # safe default
-    # Pull category-specific enhancer defaults
-    enhancer_defaults = CC_ENHANCE_DEFAULTS.get(preset_id, [])
+    if not preset_id:
+        preset_id = _match_keyword(text) or "obsidian_phonk"
+
+    # Category defaults, plus any enhancer the prompt explicitly asked for.
+    enhancers = {
+        canonical_enhancer(name) for name in CC_ENHANCE_DEFAULTS.get(preset_id, [])
+    }
+    for keyword in sorted(CC_ENHANCE_KEYWORDS, key=len, reverse=True):
+        if keyword in text:
+            enhancers.add(canonical_enhancer(CC_ENHANCE_KEYWORDS[keyword]))
+    enhancer_defaults = [name for name in CC_ENHANCE_ORDER if name in enhancers]
     return preset_id, enhancer_defaults
 
 
@@ -783,6 +852,58 @@ def clean_fx(raw: Any) -> dict[str, Any]:
     return clean
 
 
+def _clean_cc_block(value: Any) -> dict[str, Any] | None:
+    """Sanitise the CC preset block carried by a client plan.
+
+    ``validate_edit_plan`` copies unknown keys through, so the block survives
+    ``/api/render``; this keeps the shape trustworthy for the filter builder.
+    Returns ``None`` when the block would not grade anything.
+    """
+    if not isinstance(value, dict):
+        return None
+
+    preset = value.get("preset")
+    preset_id = preset.strip() if isinstance(preset, str) else ""
+    if preset_id not in CC_PRESETS:
+        preset_id = ""
+
+    try:
+        intensity = float(value.get("intensity", 1.0))
+    except (TypeError, ValueError):
+        intensity = 1.0
+    if not math.isfinite(intensity):
+        intensity = 1.0
+    intensity = max(0.0, min(1.0, intensity))
+
+    enhancers: dict[str, float] = {}
+    raw_enhancers = value.get("enhancers")
+    if isinstance(raw_enhancers, dict):
+        for name, amount in raw_enhancers.items():
+            key = canonical_enhancer(str(name))
+            if key not in ENHANCERS:
+                continue
+            try:
+                number = float(amount)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(number):
+                continue
+            enhancers[key] = max(0.0, min(1.0, number))
+
+    if not preset_id and not any(enhancers.values()):
+        return None
+
+    auto = value.get("auto_enhancers")
+    return {
+        "preset": preset_id,
+        "intensity": round(intensity, 3),
+        "enhancers": enhancers,
+        "explicit_preset": value.get("explicit_preset") is True and bool(preset_id),
+        "auto_enhancers": [str(item) for item in auto if isinstance(item, str)]
+        if isinstance(auto, list) else [],
+    }
+
+
 def validate_edit_plan(plan: dict[str, Any], source_duration: float) -> dict[str, Any]:
     """Reject malformed or unsafe client plans before building an FFmpeg graph."""
     if not isinstance(plan, dict):
@@ -914,6 +1035,14 @@ def validate_edit_plan(plan: dict[str, Any], source_duration: float) -> dict[str
             entry["speed_ramp"] = _clean_segment_speed_ramp(segment_ramp, index)
         clean_segments.append(entry)
     clean["segments"] = clean_segments
+    # The CC block is generated by the UI, not by this validator, so it is
+    # normalised here instead of being trusted or dropped.
+    if "cc" in plan:
+        cleaned_cc = _clean_cc_block(plan.get("cc"))
+        if cleaned_cc is None:
+            clean.pop("cc", None)
+        else:
+            clean["cc"] = cleaned_cc
     return clean
 
 
