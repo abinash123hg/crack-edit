@@ -997,7 +997,25 @@ def templates():
 
 @app.get("/api/presets")
 def presets():
+    # Capability catalogue for agents/plugins (Claude): everything the renderer
+    # can be asked to do without reading the source.
+    from .core.layers import BLEND_MODES
+    from .core.optical_flow import MINTERPOLATE_TIERS
+    from .core.text_engine import list_text_styles
+
     return {
+        "text_styles": list_text_styles(),
+        "text_animations": [
+            "pop", "slam", "tracking", "fade_up", "blur_in", "typewriter",
+            "karaoke", "glitch", "wave", "flip", "burn",
+        ],
+        "text_engines": ["auto", "pillow", "drawtext"],
+        "blend_modes": sorted(BLEND_MODES),
+        "optical_flow_tiers": sorted(MINTERPOLATE_TIERS),
+        "shutter_angles": [90, 180, 270, 360],
+        "render_profiles": [
+            {"id": "auto", "label": "Full Quality", "width": 1080, "height": 1920, "fps": 30}
+        ],
         "niche_presets": [
             {"id": key, **value} for key, value in sorted(NICHE_STYLES.items())
         ],

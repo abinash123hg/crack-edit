@@ -1108,7 +1108,9 @@ def _build_master_finish_graph(
     final_label = out_label.strip("[]")
     if current != final_label:
         parts.append(f"[{current}]format=yuv420p[{final_label}]")
-    info["finish"]["applied"] = bool(grade or text_filter)
+    info["finish"]["applied"] = bool(
+        grade or text_info.get("engine") not in (None, "none")
+    )
     return ";".join(parts), inputs, info
 
 
@@ -1328,7 +1330,9 @@ def _build_single_pass(
         workdir=workdir,
         in_label=current,
         out_label="vfinal",
-        input_offset=1 if audio_present else 0,
+        # Input 0 is the video; the music/voiceover, when present, is input 1,
+        # so overlay assets (titles, layers, logos) start at 2.
+        input_offset=1 + (1 if audio_present else 0),
         profile=profile,
     )
     if finish_graph:

@@ -1,7 +1,7 @@
 {
   "name": "crack-edit",
-  "version": "0.8.0",
-  "description": "Local CPU-based short-form video editing with 50 CC presets, an Enhance Suite, 54 native After Effects text presets, beat-aware cuts, cutout modes, smooth speed ramps, creator camera FX, audio finishing, vertical MP4 export and an automated QA gate.",
+  "version": "0.9.0",
+  "description": "Local CPU-based short-form video editing with a Pillow title engine (11 premium styles, 11 per-glyph animations), a layer stack with blend modes and track mattes, optical-flow speed ramps, full shutter blur, 50 CC presets, an Enhance Suite, 54 native After Effects text presets, beat-aware cuts, audio finishing, vertical MP4 export and an automated QA gate. One full-quality tier: every render gets every effect.",
   "author": {
     "name": "Abinash Swain"
   },
@@ -18,7 +18,11 @@
     "cutout",
     "cc-presets",
     "text-presets",
-    "after-effects"
+    "after-effects",
+    "text-engine",
+    "compositing",
+    "optical-flow",
+    "track-matte"
   ],
   "skills": [
     "./skills/"

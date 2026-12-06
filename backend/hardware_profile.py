@@ -32,40 +32,39 @@ def _get_ram_gb() -> float:
 
 
 def detect_profile(force: str | None = None) -> dict[str, Any]:
+    """Return the one full-quality render profile.
+
+The old tiers (Ultra Low-RAM / Student / High-Power) are gone: every export
+now runs full quality - 1080x1920 at 30 fps, x264 ``fast`` at CRF 19, auto
+threads, and every effect enabled (Pillow titles, optical flow, full shutter
+blur).
+
+Legacy mode names are still *accepted* so saved requests and old clients do
+not break, but they no longer downgrade anything - the requested value is
+reported in ``requested_mode`` and ignored for quality.
+
+Low-end machines stay usable by asking for a lighter *export*, not a weaker
+renderer: pass ``quality="720p"``/``"480p"`` or ``proxy=true`` to
+``/api/render``. Those change resolution and encoder speed only.
+"""
     cores = os.cpu_count() or 2
     ram_gb = _get_ram_gb()
-    if force == "ultra_low":
-        mode = "ultra_low"
-    elif force == "student":
-        mode = "student"
-    elif force == "high":
-        mode = "high"
-    else:
-        mode = "ultra_low" if ram_gb <= 4.0 else ("student" if ram_gb <= 8.0 or cores <= 4 else "high")
-
-    if mode == "ultra_low":
-        return {
-            "mode": mode, "label": "Ultra Low-RAM (3–4 GB)",
-            "cores": cores, "ram_gb": round(ram_gb, 1),
-            "width": 480, "height": 854, "fps": 24,
-            "preset": "ultrafast", "crf": 28, "threads": 1,
-            "audio_bitrate": "96k", "zoom_scale": 1.15,
-            "notes": "One FFmpeg thread, 480p vertical output, no local AI models.",
-        }
-    if mode == "student":
-        return {
-            "mode": mode, "label": "Student Laptop (Low RAM)",
-            "cores": cores, "ram_gb": round(ram_gb, 1),
-            "width": 720, "height": 1280, "fps": 24,
-            "preset": "ultrafast", "crf": 25, "threads": min(2, cores),
-            "audio_bitrate": "128k", "zoom_scale": 1.5,
-            "notes": "Lightweight vertical export for student laptops.",
-        }
     return {
-        "mode": "high", "label": "High-Power Laptop",
-        "cores": cores, "ram_gb": round(ram_gb, 1),
-        "width": 1080, "height": 1920, "fps": 30,
-        "preset": "fast", "crf": 19, "threads": 0,
-        "audio_bitrate": "192k", "zoom_scale": 2.0,
-        "notes": "Higher quality CPU-only vertical export.",
+        "mode": "high",
+        "requested_mode": force or "auto",
+        "label": "Full Quality",
+        "cores": cores,
+        "ram_gb": round(ram_gb, 1),
+        "width": 1080,
+        "height": 1920,
+        "fps": 30,
+        "preset": "fast",
+        "crf": 19,
+        "threads": 0,
+        "audio_bitrate": "192k",
+        "zoom_scale": 2.0,
+        "notes": (
+            "Full quality is the only tier. Use quality=720p/480p or "
+            "proxy=true for a lighter export on slow hardware."
+        ),
     }

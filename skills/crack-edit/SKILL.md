@@ -59,27 +59,41 @@ Each uploaded file is limited to 250 MB. Supported video extensions are MP4, MOV
 
 - Beat analysis estimates BPM and audio-energy beat markers. Clip boundaries can be trimmed down to whole beat intervals when a BPM estimate is available.
 - Prompt-selected FFmpeg effects include supported camera/zoom motion, colour treatments, overlays, sharpening, fades and transitions.
-- Smooth speed ramps are created from validated keyframes and smoothstep easing. The active pass remaps FFmpeg timestamps and normalizes the resulting duration. The separate Bezier/optical-flow helper is not the active speed-ramp implementation.
+- Smooth speed ramps are created from validated keyframes and smoothstep easing, and slow sections are retimed with motion-compensated optical flow (`backend/core/optical_flow.py`) before the shutter-blur pass (`backend/core/motion_blur.py`). Optical flow no longer turns itself off on slower hardware: `optical_flow_quality` accepts `auto`, `off`, `fast`, `balanced`, `best` or `rife`, and `auto` always means `balanced`.
 - Audio finishing supports source audio, uploaded music, optional voiceover, speech-aware music ducking, loudness normalization and peak limiting.
-- Eight text templates use FFmpeg drawtext. Kinetic Pop and Cyber Decode can time individual words to detected beat markers.
+- Titles render as Pillow plates (`backend/core/text_engine.py`), not drawtext: gradient fill, stroke, soft shadow, glow and per-glyph transform (position, scale, rotation, opacity, tracking, blur), composited with one `overlay`.
+- Plan keys for titles: `video_text`, `text_style` (11 premium styles), `text_animation` (11 animations), `text_engine` (`auto` → always plates; `drawtext` is an explicit cheap opt-out), `text_font_size`, `text_placement`, `sync_text_to_beats`, `beat_times`.
+- Styles: `gold_luxe`, `neon_tube`, `chrome`, `fire_burn`, `glitch`, `karaoke_caption`, `impact`, `editorial`, `gradient_sunset`, `holographic`, `minimal`. Animations: `pop`, `slam`, `tracking`, `fade_up`, `blur_in`, `typewriter`, `karaoke`, `glitch`, `wave`, `flip`, `burn`.
+- `plan["layers"]` composites up to six extra assets: each layer takes `asset`, `mode` (FFmpeg blend mode), `opacity`, `start`, `end`, `fit` (`cover`/`contain`) and optional `matte` + `matte_mode` (`alpha`/`luma`) for a real track matte. Assets must sit inside the job folder.
+- `fx.adjustment_layer` accepts `start`, `end` and `duration`, so a grade can be applied to a time window instead of the whole clip.
+- GET /api/presets returns the live catalogue: `text_styles`, `text_animations`, `text_engines`, `blend_modes`, `optical_flow_tiers`, `shutter_angles`, `render_profiles`, `cc_presets`, `cc_enhancers`. Read it instead of guessing ids.
 - Optional text-behind-subject uses MediaPipe Selfie Segmentation and OpenCV. It requires the optional dependencies and is an approximate person mask, not professional rotoscoping.
 - Optional Hindi/English auto-captions use Faster-Whisper on CPU and burn subtitles into the MP4. Install the optional dependencies first.
 - The export quality check reports streams, codecs, duration and portrait dimensions.
 
-## Hardware profiles and performance
+## Quality: one full tier
 
-- Ultra Low-RAM: 480×854 at 24 FPS, x264 ultrafast, one FFmpeg thread.
-- Student: 720×1280 at 24 FPS, x264 ultrafast, up to two threads.
-- High-Power: 1080×1920 at 30 FPS, x264 fast.
-- Auto mode selects a profile from detected RAM and CPU cores. The user can force a mode, but a forced high-resolution profile can be too demanding for low-memory hardware.
-- A 3 GB system should use Ultra Low-RAM mode, close unnecessary applications and keep optional AI features disabled where possible.
-- Never promise a two-minute render or 1080p on every machine. Measure the actual export and inspect the returned profile.
+- Every render runs the full pipeline: Pillow titles, optical flow, full shutter blur, all effects. The old Ultra Low-RAM / Student / High-Power quality tiers were removed; `performance_mode` is still accepted for compatibility but no longer downgrades anything (the response reports `mode: "high"` and the value you sent as `requested_mode`).
+- Defaults: 1080×1920 at 30 FPS, x264 `fast`, CRF 19, auto threads, 192 kbps audio.
+- To go lighter, change the **export**, not the renderer: `quality` accepts `1080p60`, `1080p30`, `720p`, `480p`, `proxy` (540×960); `proxy=true` also works. Only resolution/encoder cost changes — titles, optical flow and blur still run.
+- Never promise a fixed render time or 1080p on every machine. Measure the actual export and inspect `performance.encoder` and the profile in the response.
 
-## Visible controls not yet wired into the active render path
+## What the plan can drive (all wired)
 
-The current UI accepts watermark brand/style, camera-mode and Bezier/optical-flow speed-ramp values, but the active render_video function does not apply those values. The values are recorded in the plan only. Prompt-selected motion effects and the working smoothstep speed-ramp path are separate. Do not tell users these controls have completed their intended effect until the renderer is integrated and verified.
+Everything below reaches the active single-pass renderer and is reported back in `performance`:
 
-The separate build_master_viral_filtergraph and camera-rig/optical-flow helpers are not the standard route used by POST /api/render.
+| Control | Plan / API field | Applied by |
+|---------|------------------|------------|
+| Titles | `video_text`, `text_style`, `text_animation`, `text_engine`, `text_font_size` | `render._build_text_stage` |
+| Layers, mattes, blends | `layers[]` | `render._build_layer_stage` |
+| Grade windows | `fx.adjustment_layer` with `start`/`end` | `composite.adjustment_layer_range` |
+| Speed ramps | `speed_ramp` keyframes + easing | timestamp remap |
+| Optical flow | `optical_flow_quality`, `shutter_angle` | `optical_flow` / `motion_blur` |
+| CC + Enhance | `cc_preset`, `cc_intensity`, `enhance_*` | `grade.build_cc_chain` |
+| Camera / shake / vignette | prompt FX + `camera_mode` | `_build_fx_graph` |
+| Watermark, cutout, reframe, punch | studio fields | reframe + overlay stages |
+
+The separate `build_master_viral_filtergraph` helper is not the route used by POST /api/render; do not claim it is.
 
 ## Honest capability limits
 
@@ -205,14 +219,11 @@ Layer**. Animation is keyframed on text animators, so it retimes normally.
 
 Honest limits: styling uses `Arial-BoldMT` (and `Times-Italic` for Quote
 Italic); effects that an AE build does not expose are skipped one by one;
-Trailer Title and Echo Trail create extra `_DEPTH*` / `_ECHO*` layers. These
-presets are **After Effects only** - the FFmpeg render path still uses the
-eight `drawtext` templates in `backend/core/text_templates.py`, so never claim
-`/api/render` can produce these 54 styles.
+Trailer Title and Echo Trail create extra `_DEPTH*` / `_ECHO*` layers. These presets are **After Effects only**. The FFmpeg render path has its own 11 styles in `backend/core/text_engine.py` (listed above); the two libraries are different, so never claim `/api/render` can produce these 54 AE presets or that the AE panel uses the Pillow engine.
 
 **QA gate (section J) – must run on every render:**
 
-- J.1 Resolution & aspect: output is 1080×1920 (high‑Power), 720×1280 (student), or 480×854 (ultra‑low). Correct reframe applied.
+- J.1 Resolution & aspect: output is 1080×1920 by default, or the explicit `quality` request (`1080p60`, `720p`, `480p`, `proxy`). Correct reframe applied.
 - J.2 First visual hit ≤ 1.0 s and first audio hit ≤ 1.0 s from start.
 - J.3 First cut ≤ 1.5 s from start.
 - J.4 Cut‑to‑onset sync % ≥ 85% (cuts within 40 ms of an audio onset).

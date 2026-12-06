@@ -12,7 +12,7 @@ Creates vertical MP4 edits from short clips + music with beat-aware cuts, creato
 1. Select **3–12 video clips** (each ≈ ≤ 6 s; backend hard limit 6.15 s).
 2. Add one music track.
 3. Optionally add voiceover, editing prompt, and on-screen text.
-4. Choose performance mode: **Auto / Ultra Low-RAM / Student / High-Power**.
+4. Leave **Quality** on Full Quality (1080p, every effect); lower **Export Quality** only when the machine is slow.
 5. Click **Analyse beats & timeline** → review the plan.
 6. Click **Create my edit** → download the MP4.
 
@@ -187,7 +187,7 @@ ever saw duplicate frames, so slow motion stayed stepped.
 
 `plan["optical_flow_quality"]` accepts `auto`, `off`, `fast` (blend),
 `balanced` (mci), `best` (aobmc + bidir + vsbmc + scene-cut detection) and
-`rife`. `auto` resolves per profile: Student/Ultra Low-RAM stay at `off`.
+`rife`. `auto` resolves to `balanced` on every machine; only `off` skips interpolation.
 RIFE is optional and never downloaded: set `CRACK_EDIT_RIFE` to a
 `rife-ncnn-vulkan` binary and `CRACK_EDIT_RIFE_MODEL` to its model folder.
 
@@ -225,8 +225,8 @@ one `overlay`, so the export is still a single encode.
 - Plan keys: `text_style`, `text_engine` (`auto`/`pillow`/`drawtext`),
   `text_animation`, `text_font_size`, plus the existing `text_template`
   (legacy ids are mapped onto the nearest premium style).
-- Student / Ultra Low-RAM use `drawtext` by default; `text_engine="pillow"`
-  overrides that.
+- `auto` always renders plates now; `text_engine="drawtext"` is an explicit
+  cheap opt-out (and the automatic fallback if Pillow or a font is missing).
 - Only the reveal plus ~3 s of hold are rasterised (max 240 frames); the last
   plate is cloned with `tpad` for the rest of the clip.
 
@@ -252,7 +252,8 @@ one `overlay`, so the export is still a single encode.
 - RIFE is not bundled. Without the binary, `quality="rife"` falls back to
   `minterpolate` and the render reports `rife_error`.
 - `minterpolate` is the most expensive filter here (roughly 10-25x the cost of
-  `blend`). Student mode keeps it off unless the plan explicitly asks for it.
+  `blend`). It runs on every render now; pass `optical_flow_quality="off"`
+  to skip it deliberately.
 - Time-warp effects (`reverse`, `freeze`, `trap`, `ping_pong`) re-time video
   only; the mixed audio track is not time-warped. Output is trimmed back to the
   plan duration, so `trap_edit` shifts later frames instead of extending the reel.
@@ -280,17 +281,19 @@ mirrors the app's finishing looks using native effects only (no plugins):
 
 Installation and workflow: [`tools/ae/INSTALL.md`](tools/ae/INSTALL.md).
 
-## Performance profiles
+## Quality
 
-Selected by available RAM / CPU cores, or forced in UI / API.
+There is one tier, and it is the full one: 1080×1920 at 30 FPS, x264 `fast`,
+CRF 19, auto threads, 192 kbps audio. Every render gets Pillow titles, optical
+flow, full shutter blur and the complete effect set. The old Ultra Low-RAM /
+Student / High-Power quality tiers are removed; `performance_mode` is still
+accepted so old clients keep working, but it no longer downgrades anything.
 
-| Profile | Output | FPS | Encoder |
-|---------|--------|-----|---------|
-| Ultra Low-RAM | 480×854 | 24 | x264 ultrafast, CRF 28, 1 thread |
-| Student | 720×1280 | 24 | x264 ultrafast, CRF 25, ≤ 2 threads |
-| High-Power | 1080×1920 | 30 | x264 fast, CRF 19, auto threads |
-
-These are configured targets, not a promise of speed. A 3 GB RAM machine should use Ultra Low-RAM and close other apps. Short exports can still take > 2 minutes with masking, captions or slow CPUs. No fixed render-time guarantee.
+To go lighter, choose a lower **Export Quality** (`1080p60`, `1080p30`, `720p`,
+`480p`, `proxy` = 540×960) or `proxy=true`. That changes resolution and encoder
+cost only — never which effects run. These are configured targets, not a
+promise of speed: masking, captions, optical flow and slow CPUs can still make a
+short export take more than two minutes.
 
 ---
 
@@ -331,10 +334,10 @@ python -m pip install -r requirements-pro.txt
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/api/health` | Version, limits, local/CPU mode, detected profile, text templates |
-| GET | `/api/profile?mode=auto` | Hardware profile (`auto`, `ultra_low`, `student`, `high`) |
+| GET | `/api/profile?mode=auto` | Render profile (one full-quality tier; legacy `ultra_low`/`student`/`high` names are accepted and ignored) |
 | POST | `/api/analyze` | Upload media, estimate beats, build plan, return reusable `job_id` |
 | POST | `/api/render` | Render from analysis `job_id` + plan (or upload media directly) |
-| GET | `/api/presets` | Niche presets, cutout modes, quality options, grade looks, safe-zone presets |
+| GET | `/api/presets` | Niche presets, cutout modes, quality options, grade looks, safe-zone presets, text styles/animations/engines, blend modes, optical-flow tiers, shutter angles |
 | GET | `/api/download/{job_id}` | Download completed MP4 |
 
 Analysis jobs are temporary (cleaned after ~30 min; work dir keeps ≤ 10 jobs). The browser reuses the analysis job so clips are not re-uploaded for render.

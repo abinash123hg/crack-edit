@@ -94,16 +94,17 @@ class OpticalFlowOrderTests(unittest.TestCase):
         self.assertIn("scd=fdiff", best)
         self.assertEqual(build_interpolation_filter(60, "off"), "")
 
-    def test_student_profile_keeps_optical_flow_off(self):
-        decision = plan_optical_flow({"mode": "student"}, "auto", keyframes=KEYFRAMES)
-        self.assertFalse(decision["enabled"])
-        self.assertEqual(decision["quality"], "off")
-        # An explicit request overrides the profile.
+    def test_profiles_no_longer_downgrade_optical_flow(self):
+        # The hardware tiers are gone: request quality, not hardware.
+        for mode in ("student", "ultra_low", "gaming", "high", "auto"):
+            decision = plan_optical_flow({"mode": mode}, "auto", keyframes=KEYFRAMES)
+            self.assertTrue(decision["enabled"], mode)
+            self.assertEqual(decision["quality"], "balanced", mode)
         forced = plan_optical_flow({"mode": "student"}, "best", keyframes=KEYFRAMES)
-        self.assertTrue(forced["enabled"])
         self.assertEqual(forced["quality"], "best")
-        gaming = plan_optical_flow({"mode": "gaming"}, "auto", keyframes=KEYFRAMES)
-        self.assertEqual(gaming["quality"], "balanced")
+        off = plan_optical_flow({"mode": "gaming"}, "off", keyframes=KEYFRAMES)
+        self.assertFalse(off["enabled"])
+        self.assertEqual(off["quality"], "off")
 
 
 class ShutterBlurTests(unittest.TestCase):

@@ -5,21 +5,23 @@ description: Use CRACK EDIT to create short-form edits from raw clips and music,
 
 # CRACK EDIT plugin
 
-This plugin provides the CRACK EDIT video-editing workflow. Read [the full skill guide](./skills/crack-edit/SKILL.md) for startup commands, API usage, editing capabilities, hardware profiles, and limitations.
+This plugin provides the CRACK EDIT video-editing workflow. Read [the full skill guide](./skills/crack-edit/SKILL.md) for startup commands, API usage, editing capabilities, quality settings and limitations.
 
 CRACK EDIT runs locally with FastAPI and FFmpeg. It does not upload footage to a cloud AI service and does not require Ollama or a paid API. Ask for the user's footage, music, and desired style; analyse the media, review the generated edit plan, render, and verify the export report before claiming completion.
 
 The browser Quick Edit workflow requires **3–12 clips**, each no longer than about 6 seconds, plus one music track. Combined raw footage is limited to 72 seconds; the planned export timeline is capped at 60 seconds. The API also supports a single source video.
 
-High-Power mode is configured for 1080×1920 at 30 FPS. Student mode is 720×1280 at 24 FPS, and Ultra Low-RAM mode is 480×854 at 24 FPS. Never promise a fixed render time or 1080p on every machine.
+There is one full-quality tier: 1080×1920 at 30 FPS, x264 `fast`, CRF 19, with Pillow titles, optical flow and full shutter blur on every render. `performance_mode` is still accepted for old clients but no longer downgrades anything; pass `quality` (`1080p60`, `1080p30`, `720p`, `480p`, `proxy`) when a lighter export is needed. Never promise a fixed render time or 1080p on every machine.
 
 Optional MediaPipe person masking and Faster-Whisper captions require requirements-pro.txt. The watermark, camera-mode, cutout, reframe and punch controls are connected to the active renderer and are reported in the render response.
 
 A companion After Effects panel ships in `tools/ae/`: a 50-preset CC pack with
 an Enhance Suite, and 54 native premium text presets (kinetic, cinematic,
 social, glitch, fire & burn, neon glow & shade, chrome/foil, karaoke captions,
-flip/stretch/wave, retro/echo). Those are After Effects tools only - the
-FFmpeg render path keeps its own eight drawtext templates.
+flip/stretch/wave, retro/echo). Those are After Effects tools only. The FFmpeg
+render path has its own title engine (`backend/core/text_engine.py`, 11
+styles/11 animations) plus a layer stack with blends and track mattes; GET
+`/api/presets` lists every id it accepts.
 
 ## Niche presets
 

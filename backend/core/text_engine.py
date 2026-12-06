@@ -145,9 +145,6 @@ _ANIMATIONS = {
     "typewriter", "karaoke", "glitch", "wave", "flip", "burn",
 }
 
-_STUDENT_MODES = {"student", "ultra_low", "ultra-low", "low", "potato"}
-
-
 def list_text_styles() -> list[dict[str, str]]:
     """Public style catalogue for ``/api/presets``."""
     return [
@@ -166,29 +163,21 @@ def plan_text_engine(
 ) -> dict[str, Any]:
     """Decide between the Pillow plate engine and plain ``drawtext``.
 
-    ``auto`` uses plates everywhere except Student / Ultra Low-RAM, where the
-    per-frame Pillow work would compete with the encode. An explicit
-    ``pillow``/``drawtext`` always wins.
+    ``auto`` now always renders plates: the hardware tiers no longer downgrade
+    quality. ``drawtext`` remains available as an explicit opt-out for callers
+    that want the cheap flat path (or for debugging), and is the automatic
+    fallback when Pillow or a font is missing.
     """
     mode = str((profile or {}).get("mode") or "").lower()
     choice = str(requested or "auto").strip().lower()
     if choice not in {"auto", "pillow", "drawtext"}:
         choice = "auto"
-    if choice == "auto":
-        engine = "drawtext" if mode in _STUDENT_MODES else "pillow"
-    else:
-        engine = choice
+    engine = "pillow" if choice == "auto" else choice
     return {
         "engine": engine,
         "requested": requested,
         "profile_mode": mode or "unknown",
-        "reason": (
-            "student profile uses drawtext"
-            if engine == "drawtext" and choice == "auto"
-            else "requested"
-            if choice != "auto"
-            else "pillow plates"
-        ),
+        "reason": "requested drawtext" if engine == "drawtext" else "pillow plates",
     }
 
 

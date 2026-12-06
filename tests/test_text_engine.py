@@ -66,12 +66,15 @@ class TextEngineRenderTests(unittest.TestCase):
 
 
 class TextEngineDecisionTests(unittest.TestCase):
-    def test_profile_decides_engine(self):
-        self.assertEqual(plan_text_engine({"mode": "student"}, "auto")["engine"], "drawtext")
-        self.assertEqual(plan_text_engine({"mode": "ultra_low"}, "auto")["engine"], "drawtext")
-        self.assertEqual(plan_text_engine({"mode": "gaming"}, "auto")["engine"], "pillow")
-        self.assertEqual(plan_text_engine({"mode": "student"}, "pillow")["engine"], "pillow")
-        self.assertEqual(plan_text_engine({"mode": "gaming"}, "drawtext")["engine"], "drawtext")
+    def test_auto_always_uses_plates_and_drawtext_is_opt_in(self):
+        # The hardware tiers no longer downgrade titles.
+        for mode in ("student", "ultra_low", "gaming", "high"):
+            self.assertEqual(
+                plan_text_engine({"mode": mode}, "auto")["engine"], "pillow", mode
+            )
+        self.assertEqual(
+            plan_text_engine({"mode": "gaming"}, "drawtext")["engine"], "drawtext"
+        )
 
     def test_stage_builds_overlay_graph_and_input(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -92,12 +95,16 @@ class TextEngineDecisionTests(unittest.TestCase):
             self.assertEqual(len(inputs), 1)
             self.assertTrue(inputs[0][-1].endswith("%04d.png"))
 
-    def test_stage_falls_back_to_drawtext_for_student(self):
-        plan = {"video_text": "STUDENT TEXT", "text_template": "royal_gold"}
+    def test_stage_honours_explicit_drawtext(self):
+        plan = {
+            "video_text": "CHEAP TEXT",
+            "text_template": "royal_gold",
+            "text_engine": "drawtext",
+        }
         graph, inputs, info = render._build_text_stage(
             plan, width=1080, height=1920, duration=3.0, fps=30,
             workdir=Path(tempfile.gettempdir()), in_label="0:v",
-            out_label="stage_text", input_index=1, profile={"mode": "student"},
+            out_label="stage_text", input_index=1, profile={"mode": "high"},
         )
         self.assertEqual(info["engine"], "drawtext")
         self.assertTrue(info["fallback_text"])

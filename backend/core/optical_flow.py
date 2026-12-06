@@ -464,25 +464,22 @@ def plan_optical_flow(
     *,
     keyframes: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Decide whether optical flow runs, honouring the performance profile.
+    """Decide whether optical flow runs.
 
-    ``auto`` keeps interpolation off in Student mode (``minterpolate`` is the
-    single most expensive filter in this pipeline) and uses ``balanced``
-    elsewhere. An explicit ``best``/``rife`` overrides the profile, because the
-    caller asked for quality and cost is then their choice.
+    Quality tiers no longer depend on the hardware profile: ``auto`` always
+    resolves to ``balanced`` (motion-compensated), and the only way to skip
+    interpolation is the explicit ``off`` tier. Rendering cost is the user's
+    choice now, not a hidden downgrade.
     """
     mode = str((profile or {}).get("mode") or "").lower()
     tier = normalize_quality(requested)
     slow = slowest_speed(keyframes)
-    if tier != "off" and tier == "auto":
-        tier = "off" if mode == "student" else "balanced"
-    decision: dict[str, Any] = {
+    if tier == "auto":
+        tier = "balanced"
+    return {
         "requested": requested,
         "quality": tier,
         "enabled": tier != "off",
         "profile_mode": mode or "unknown",
         "slowest_speed": round(slow, 3),
     }
-    if tier != "off" and mode == "student" and normalize_quality(requested) in {"auto", "balanced", "fast"}:
-        decision.update(quality="off", enabled=False, reason="student profile stays CPU-light")
-    return decision
