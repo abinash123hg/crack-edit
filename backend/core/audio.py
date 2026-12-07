@@ -502,6 +502,93 @@ def build_beat_grid(
     }
 
 
+def select_cut_points(
+    beats: Sequence[float],
+    bass_hits: Sequence[float] | None = None,
+    *,
+    duration: float,
+    target_seconds: float = 1.667,  # 15 s / 9 shots
+    min_gap: float = 1.35,
+    max_gap: float = 2.45,
+    max_points: int = 9,
+    drop_times: Sequence[float] | None = None,
+) -> list[float]:
+    """Pick the strongest beats to cut on for a tight ~15 s edit.
+
+    A phonk/hard-beat track has a kick on almost every beat, so cutting on all
+    of them produces a 0.4 s per-shot strobe instead of a controlled velocity
+    edit.  This walks the timeline at roughly ``target_seconds`` and, for each
+    slot, keeps the *strongest* nearby beat: bass hits (the kick) win, and a
+    beat that sits on a drop gets a large bonus.  The returned points are the
+    cuts for a ``max_points``-clip edit; the last point is the timeline end.
+
+    With no beats at all it falls back to evenly spaced points so a music-less
+    long video still gets a tight, cut-driven timeline.
+    """
+    duration = max(0.1, float(duration))
+    hits = sorted({
+        round(float(value), 3)
+        for value in (bass_hits or [])
+        if 0.0 < float(value) <= duration
+    })
+    grid_points = sorted({
+        round(float(value), 3)
+        for value in (beats or [])
+        if 0.0 < float(value) <= duration
+    })
+    candidates = sorted(set(grid_points) | set(hits))
+    drops = sorted(
+        float(value) for value in (drop_times or []) if 0.0 < float(value) <= duration
+    )
+
+    def strength(point: float) -> float:
+        value = 2.0 if any(abs(point - hit) <= 0.07 for hit in hits) else 0.0
+        value += 3.0 if any(abs(point - drop) <= 0.10 for drop in drops) else 0.0
+        return value
+
+    if not candidates:
+        points: list[float] = []
+        cursor = 1.3
+        while len(points) < max_points and cursor <= duration + 1e-6:
+            points.append(round(cursor, 3))
+            cursor += target_seconds
+        return points
+
+    points = []
+    previous = 0.0
+    first = True
+    while len(points) < max_points:
+        # The opening shot must break inside the 1.5 s retention deadline.
+        low, high = (0.9, min(1.5, duration)) if first else (previous + min_gap, previous + max_gap)
+        if first:
+            want = 1.3
+        else:
+            # Track the absolute ideal so nine cuts land near 15 s instead of
+            # drifting short on a dense grid.
+            want = (len(points) + 1) * target_seconds
+        if low > duration + 1e-6:
+            break
+        # A drop just below the minimum gap is still worth cutting on: it is
+        # the most powerful moment in a phonk track, so let it into the window.
+        for drop in drops:
+            if previous + 0.8 < drop <= min(high, duration) + 1e-6:
+                low = min(low, drop)
+        window = [c for c in candidates if low - 1e-6 <= c <= min(high, duration) + 1e-6]
+        if window:
+            chosen = max(window, key=lambda p: (strength(p), -abs(p - want)))
+        else:
+            if want > duration + 1e-6:
+                break
+            nearest = min(candidates, key=lambda c: abs(c - want))
+            chosen = nearest if abs(nearest - want) <= 0.6 and nearest > previous + 0.3 else round(want, 3)
+        points.append(round(min(chosen, duration), 3))
+        previous = points[-1]
+        first = False
+        if previous >= duration - 0.2:
+            break
+    return points
+
+
 def analyze_beats(
     path: Path,
     duration: float,
@@ -558,11 +645,22 @@ def analyze_beats(
             )
             if grid["bpm"] is not None:
                 bpm = grid["bpm"]
+            filtered_bass = [b for b in bass_hits if b <= duration]
+            quantized = [round(float(v), 3) for v in grid.get("beats") or []]
+            # Drops give phonk/hard-beat edits their punch; surface them here so
+            # the planner and the UI can cut on them without a second decode.
+            drops = detect_drops(path, duration)
             return {
                 "beats": beats,
                 "bpm": bpm,
                 "confidence": grid["confidence"],
-                "bass_hits": [b for b in bass_hits if b <= duration],
+                "bass_hits": filtered_bass,
+                "drops": drops,
+                "quantized": quantized,
+                "strong_beats": select_cut_points(
+                    quantized or beats, filtered_bass,
+                    duration=duration, drop_times=drops,
+                ),
                 "method": "librosa",
                 "lead_ms": LEAD_MS,
                 "duration": round(duration, 3),
@@ -579,11 +677,19 @@ def analyze_beats(
     grid = build_beat_grid(shifted, duration, bpm=bpm, anchors=bass_hit_times)
     if grid["bpm"] is not None:
         bpm = grid["bpm"]
+    quantized = [round(float(v), 3) for v in grid.get("beats") or []]
+    drops = detect_drops(path, duration)
     return {
         "beats": shifted,
         "bpm": bpm,
         "confidence": grid["confidence"],
         "bass_hits": bass_hit_times,
+        "drops": drops,
+        "quantized": quantized,
+        "strong_beats": select_cut_points(
+            quantized or shifted, bass_hit_times,
+            duration=duration, drop_times=drops,
+        ),
         "method": "numpy-fallback",
         "lead_ms": LEAD_MS,
         "duration": round(duration, 3),
@@ -1023,4 +1129,5 @@ __all__ = [
     "detect_drop",
     "detect_drops",
     "detect_onsets_energy_delta",
+    "select_cut_points",
 ]

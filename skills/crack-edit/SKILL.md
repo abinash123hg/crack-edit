@@ -11,7 +11,7 @@ CRACK EDIT is a local FastAPI + FFmpeg editor. The active render path uses CPU-b
 
 1. Ask the user to identify the footage and music files if they have not provided them.
 2. For browser Quick Edit, accept **3–12 raw clips**, each no longer than 6.15 seconds, plus one music track. Combined raw footage must be 72 seconds or less; the planned/export timeline is capped at 60 seconds.
-3. The browser interface requires multiple clips and music. The API also supports a single source video.
+3. The browser interface requires multiple clips and music. The API also supports a single source video; one upload of 8 s or longer can be auto-split into 8–9 strong 1.5–2.5 s clips (~15 s) with `long_video_mode` = `auto` (default) or `on`.
 4. Ask for a style/prompt only when the user has not described the desired result. Prefer varied, footage-appropriate effects instead of repeating one preset.
 5. Preserve the original source files. Never overwrite user footage.
 6. Do not claim an edit is complete until the render endpoint returns successfully and the exported file is checked and watched.
@@ -48,8 +48,8 @@ Analysis jobs are temporary. They are cleaned up after 30 minutes, and the work 
 
 ## API
 
-- POST /api/analyze: multipart fields clips (3–12 files) and audio, plus optional prompt and performance_mode. The API also accepts a single video. Optional studio fields: style/niche/preset (niche preset id), cutout_mode (auto/mediapipe/contour/chroma/none), punch_intensity (0–2), safe_zone_preset (standard/compact), reframe (bool), watermark_brand, watermark_style, camera_mode, behind_text, enable_text_behind and quality. The response includes the plan, retention targets, beat markers, niche parameters and the list of supported presets.
-- POST /api/render: optional job_id and plan to reuse analysis; otherwise source media can be uploaded directly. Other fields include prompt, performance_mode, voiceover, captions, caption_language, text settings, masking settings and the same studio fields as analyse, plus hardware_accel, proxy and output_fps. The response includes encoder/fallback details, reframe mode, cutout result, audio mix, quality check and the QA gate report (written to qa_report.json).
+- POST /api/analyze: multipart fields clips (3–12 files) and audio, plus optional prompt and performance_mode. The API also accepts a single video, split automatically when it is 8 s or longer (`long_video_mode` = `auto` | `on` | `off`). Optional studio fields: style/niche/preset (niche preset id), cutout_mode (auto/mediapipe/contour/chroma/none), punch_intensity (0–2), safe_zone_preset (standard/compact), reframe (bool), watermark_brand, watermark_style, camera_mode, behind_text, enable_text_behind and quality. The response includes the plan, retention targets, beat markers, niche parameters and the list of supported presets.
+- POST /api/render: optional job_id and plan to reuse analysis; otherwise source media can be uploaded directly. Other fields include prompt, performance_mode, long_video_mode, voiceover, captions, caption_language, text settings, masking settings and the same studio fields as analyse, plus hardware_accel, proxy and output_fps. The response includes encoder/fallback details, reframe mode, cutout result, audio mix, quality check and the QA gate report (written to qa_report.json).
 - GET /api/download/{job_id}: download a completed export.
 - GET /api/health and GET /api/profile: runtime diagnostics and hardware profile.
 
@@ -57,7 +57,8 @@ Each uploaded file is limited to 250 MB. Supported video extensions are MP4, MOV
 
 ## Editing capabilities connected to the active renderer
 
-- Beat analysis estimates BPM and audio-energy beat markers. Clip boundaries can be trimmed down to whole beat intervals when a BPM estimate is available.
+- Beat analysis estimates BPM and audio-energy beat markers, plus `drops`, the `quantized` tempo grid and `strong_beats` (bass hits weighted highest). Clip boundaries can be trimmed down to whole beat intervals when a BPM estimate is available.
+- Long-video auto-split: one upload of 8 s or longer is cut into 8–9 non-overlapping high-interest windows of ~1.5–2.5 s (`visual_analysis.plan_long_video_shots`, `LONG_VIDEO_MIN_SECONDS` = 8 s). `audio.select_cut_points` chooses cuts ~1.7 s apart on the strongest nearby beat (drop beats get a bonus), the splitter trims each window to the gap between those points, and `build_plan(cut_points=…, beat_locked=True)` uses them verbatim without re-subdividing on the niche `max_shot`. The joined source is silent (`-an`) and only the supplied music reaches the export, so pass a phonk/trap track. `long_video_mode` = `auto` (default) | `on` | `off`; `off` keeps the old single-source behaviour and the 3–12 clip workflow is unchanged. Responses expose `shot_selection.long_video` and `shot_selection.method`.
 - Prompt-selected FFmpeg effects include supported camera/zoom motion, colour treatments, overlays, sharpening, fades and transitions.
 - Smooth speed ramps are created from validated keyframes and smoothstep easing, and slow sections are retimed with motion-compensated optical flow (`backend/core/optical_flow.py`) before the shutter-blur pass (`backend/core/motion_blur.py`). Optical flow no longer turns itself off on slower hardware: `optical_flow_quality` accepts `auto`, `off`, `fast`, `balanced`, `best` or `rife`, and `auto` always means `balanced`.
 - Audio finishing supports source audio, uploaded music, optional voiceover, speech-aware music ducking, loudness normalization and peak limiting.

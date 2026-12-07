@@ -27,7 +27,7 @@ Creates vertical MP4 edits from short clips + music with beat-aware cuts, creato
 | Video formats | MP4, MOV, MKV, WEBM, M4V |
 | Audio formats | MP3, WAV, M4A, AAC, OGG, FLAC |
 
-The browser UI requires multiple clips + music. The API also accepts a single source video (optional music).
+The browser UI requires multiple clips + music. The API also accepts a single source video (optional music); a single upload of 8 s or longer is auto-split into short strong clips (see **Long-video auto-split**).
 
 ---
 
@@ -52,6 +52,33 @@ are joined into the analysed source, so the plan and the render work on the
 strongest footage. `/api/analyze` and `/api/render` accept
 `smart_shot_selection=false` to keep the full clips, and the response exposes
 `shot_selection` (per-shot start/end/score) plus `source.shot_selection`.
+
+## Long-video auto-split (v0.9.7)
+
+A single 2–3 minute upload used to be treated as one flat timeline. It is now
+split automatically when it is at least `LONG_VIDEO_MIN_SECONDS` (8 s):
+`backend/core/visual_analysis.py:plan_long_video_shots` samples the whole clip
+densely (`MAX_SAMPLES` = 240) and greedily picks 8–9 **non-overlapping**,
+highest-interestingness windows (motion + sharpness + face + centrality). Clip
+lengths come from the music:
+
+1. `backend/core/audio.py:analyze_beats` now also returns `drops`, `quantized`
+   (the tempo grid) and `strong_beats`.
+2. `select_cut_points` walks the track ~1.7 s at a time and keeps the strongest
+   nearby beat — bass hits (the kick) score highest, and a beat on a drop gets a
+   large bonus — so a phonk track yields 8–9 cuts, not a per-beat strobe.
+3. The splitter trims each window to the gap between consecutive cut points, so
+   the concatenated boundaries *are* the beats.
+4. `build_plan(cut_points=…, beat_locked=True)` uses those boundaries verbatim
+   (no forced hook cut, no niche `max_shot` sub-division) and still adds the
+   drop flash double-cut on top.
+
+The joined source is ~15 s and silent: every `trim_window`/`join_video_clips`
+call uses `-an`, and the render maps only the supplied music. `long_video_mode`
+(`auto` | `on` | `off`) controls it on `/api/analyze` and `/api/render`; `auto`
+(default) only splits when the upload is ≥ 8 s, and `off` keeps the old
+single-source behaviour. The response exposes `shot_selection.long_video` and,
+per shot, start/end/score.
 
 ## Velocity edits: drops, transitions, logo intro, grade defaults (v0.9.6)
 
@@ -362,7 +389,7 @@ python -m pip install -r requirements-pro.txt
 |--------|----------|---------|
 | GET | `/api/health` | Version, limits, local/CPU mode, detected profile, text templates |
 | GET | `/api/profile?mode=auto` | Render profile (one full-quality tier; legacy `ultra_low`/`student`/`high` names are accepted and ignored) |
-| POST | `/api/analyze` | Upload media, estimate beats, build plan, return reusable `job_id` |
+| POST | `/api/analyze` | Upload media, estimate beats, build plan, return reusable `job_id` (`long_video_mode=auto|on|off`) |
 | POST | `/api/render` | Render from analysis `job_id` + plan (or upload media directly) |
 | GET | `/api/presets` | Niche presets, cutout modes, quality options, grade looks, safe-zone presets, text styles/animations/engines, blend modes, optical-flow tiers, shutter angles |
 | GET | `/api/download/{job_id}` | Download completed MP4 |

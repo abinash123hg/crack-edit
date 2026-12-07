@@ -9,6 +9,29 @@ a logo intro, velocity grade/export defaults, and the matching frontend
 controls. Public API contracts are unchanged; user source files are never
 overwritten.
 
+## Long-video pipeline (added)
+
+- **Auto-splitter** (`backend/core/visual_analysis.py:plan_long_video_shots`) —
+  a single upload of 8 s or longer is sampled densely and cut into 8–9
+  non-overlapping, highest-interestingness windows of ~1.5–2.5 s, targeting a
+  ~15 s timeline. Falls back to evenly spaced windows without OpenCV.
+- **Silent source** — long-video windows are trimmed and joined with `-an`; the
+  original audio never reaches the export when a music track is supplied.
+- **Strong beat analysis** (`audio.py:analyze_beats`) — now returns `drops`,
+  `quantized` (the tempo grid) and `strong_beats` alongside `beats`,
+  `bass_hits` and `confidence`, with bass hits weighted highest.
+- **Beat-synced placement** (`audio.py:select_cut_points`) — picks cuts ~1.7 s
+  apart on the strongest nearby beat, with a bonus for beats that land on a
+  drop, so cuts sit on the kick instead of on every onset.
+- **Beat-locked planner** (`planner.py:build_plan(cut_points=…, beat_locked=True)`)
+  — uses the chosen boundaries verbatim (no forced 1 s hook cut, no niche
+  max-shot sub-division) and still adds the drop flash double cut.
+- **API** — `long_video_mode` (`auto` | `on` | `off`) on `/api/analyze` and
+  `/api/render`; `auto` (default) splits single videos of 8 s or longer, `off`
+  preserves the old behaviour, so the multi-clip workflow is unchanged.
+- Tests: `tests/test_long_video_pipeline.py` (8 tests) covers the splitter, the
+  strong-beat picker, the beat-locked plan, the muted output and the API flag.
+
 ## Bugs fixed
 
 ### 1. `speed_streak` used a non-existent filter (`backend/core/transitions.py`)

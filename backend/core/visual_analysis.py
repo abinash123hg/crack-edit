@@ -41,6 +41,9 @@ except ImportError:  # pragma: no cover - depends on the install
 MIN_WINDOW = 1.2
 MAX_WINDOW = 2.8
 DEFAULT_SAMPLES = 14
+# Long videos are sampled more densely so a 1.5–2.5 s action peak is never
+# missed between two samples.  Still CPU-friendly: one frame every ~0.5 s.
+MAX_SAMPLES = 240
 
 # Style weights: each tuple is (motion, sharpness, face, centrality).
 # Energetic styles chase movement and faces; cinematic styles chase focus and
@@ -149,7 +152,7 @@ def _sample_frames(path: Path, samples: int) -> tuple[list[dict[str, float]], fl
                 duration = 0.0
         if duration <= 0:
             raise MediaError(f"Could not read duration for {path.name}")
-        samples = max(2, min(int(samples), 30))
+        samples = max(2, min(int(samples), MAX_SAMPLES))
         step = duration / samples
         frames: list[dict[str, float]] = []
         previous = None
@@ -421,12 +424,226 @@ def plan_shot_selection(
     }
 
 
+def _long_video_durations(
+    duration: float,
+    *,
+    target_shots: int,
+    target_duration: float,
+    min_window: float,
+    max_window: float,
+    beat_interval: float | None,
+    beat_cuts: Sequence[float] | None,
+) -> list[float]:
+    """Work out the length of every clip in the final ~15 s timeline.
+
+    When ``beat_cuts`` is supplied (the strong beats picked from the music) the
+    clip lengths are exactly the gaps between those beats, so every cut in the
+    joined source lands on the music.  Without music we fall back to a uniform
+    length (or a whole number of beats when a tempo is known).
+    """
+    if beat_cuts:
+        boundaries = sorted({
+            round(float(point), 3)
+            for point in beat_cuts
+            if 0.0 < float(point) < duration + 1e-6
+        })
+        durations: list[float] = []
+        previous = 0.0
+        for boundary in boundaries:
+            gap = boundary - previous
+            if gap >= 0.3:
+                durations.append(round(gap, 3))
+                previous = boundary
+        if len(durations) >= 2:
+            return durations
+
+    count = max(3, min(int(target_shots), 12))
+    if beat_interval and float(beat_interval) > 0:
+        step = float(beat_interval)
+        beats_per_clip = max(1, int(math.ceil(min_window / step)))
+        if beats_per_clip * step > max_window:
+            beats_per_clip = max(1, int(max_window / step))
+        length = beats_per_clip * step
+    else:
+        length = float(target_duration) / count
+    length = max(min_window, min(max_window, length))
+    durations = [round(length, 3)] * count
+    # The opening clip must break before the retention deadline (1.5 s) so the
+    # plan keeps its "first cut" target without an off-beat forced cut.
+    durations[0] = round(min(durations[0], 1.4), 3)
+    return durations
+
+
+def plan_long_video_shots(
+    path: str | Path,
+    *,
+    style: str = "velocity_punch",
+    target_shots: int = 9,
+    target_duration: float = 15.0,
+    min_window: float = 1.5,
+    max_window: float = 2.5,
+    beat_interval: float | None = None,
+    beat_cuts: Sequence[float] | None = None,
+    samples: int | None = None,
+    max_total: float = 30.0,
+) -> dict[str, Any]:
+    """Cut one long video into 8–9 non-overlapping high-interest clips.
+
+    This is the long-video branch of the pipeline: instead of keeping the first
+    seconds of a 2–3 minute upload, sample the whole clip and choose the most
+    interesting windows (motion + sharpness + faces + centrality, the same
+    metrics ``analyze_clip`` uses).  Clip lengths are driven by ``beat_cuts``
+    when music is present, so concatenating the windows produces a tight ~15 s
+    timeline whose boundaries already sit on the strongest beats.
+
+    Returns ``{shots, total, timeline_cuts, method, ...}``.  Shots are listed in
+    playback order; ``timeline_cuts`` are the cumulative boundaries in the
+    joined source (excluding 0), which the planner cuts on.
+    """
+    clip = Path(path)
+    if not clip.exists():
+        raise MediaError(f"Clip does not exist: {clip.name}")
+    min_window = max(0.4, float(min_window))
+    max_window = max(min_window, float(max_window))
+
+    try:
+        duration = float(probe(clip).get("duration") or 0.0)
+    except Exception:
+        duration = 0.0
+
+    durations = _long_video_durations(
+        duration, target_shots=target_shots, target_duration=target_duration,
+        min_window=min_window, max_window=max_window,
+        beat_interval=beat_interval, beat_cuts=beat_cuts,
+    )
+    total = round(sum(durations), 3)
+    if max_total and total > max_total:
+        scale = max_total / total
+        durations = [round(d * scale, 3) for d in durations]
+        total = round(sum(durations), 3)
+
+    frames: list[dict[str, float]] = []
+    method = "uniform_split"
+    if HAS_OPENCV:
+        try:
+            count = samples or max(
+                DEFAULT_SAMPLES,
+                min(MAX_SAMPLES, int(max(24.0, duration * 2.0))),
+            )
+            frames, measured = _sample_frames(clip, count)
+            if measured > 0:
+                duration = measured
+            method = "long_video_scan"
+        except Exception:  # decoding must never block an edit
+            frames = []
+
+    shots: list[dict[str, Any]] = []
+    if frames:
+        times = [float(f["time"]) for f in frames]
+        motion = _normalise([f["motion"] for f in frames])
+        sharp = _normalise([f["sharpness"] for f in frames])
+        centre = _normalise([f["centrality"] for f in frames])
+        faces = [f["face"] for f in frames]
+        w_motion, w_sharp, w_face, w_centre = _weights(style)
+        starts = sorted({0.0, *times})
+
+        def score(start: float, length: float) -> float | None:
+            end = start + length
+            picked = [
+                i for i, t in enumerate(times) if start - 1e-6 <= t <= end + 1e-6
+            ]
+            if not picked:
+                return None
+            n = len(picked)
+            return (
+                w_motion * sum(motion[i] for i in picked) / n
+                + w_sharp * sum(sharp[i] for i in picked) / n
+                + w_face * sum(faces[i] for i in picked) / n
+                + w_centre * sum(centre[i] for i in picked) / n
+            )
+
+        occupied: list[tuple[float, float]] = []
+        for length in durations:
+            best: tuple[float, float, float] | None = None
+            for start in starts:
+                if start + length > duration + 1e-6:
+                    continue
+                if any(start < e - 1e-6 and start + length > s + 1e-6 for s, e in occupied):
+                    continue
+                value = score(start, length)
+                if value is None:
+                    continue
+                if best is None or value > best[2] + 1e-9:
+                    best = (start, length, value)
+            if best is None:
+                # No free high-interest window: place it in the first gap.
+                start = 0.0
+                for s, e in sorted(occupied):
+                    if start + length <= s + 1e-6:
+                        break
+                    start = max(start, e)
+                if start + length > duration:
+                    start = max(0.0, duration - length)
+                best = (start, length, 0.0)
+            occupied.append((best[0], best[0] + best[1]))
+            shots.append({
+                "start": round(best[0], 3),
+                "end": round(best[0] + best[1], 3),
+                "duration": round(best[1], 3),
+                "interestingness": round(best[2], 4),
+            })
+        # Playback order front-loads the most interesting windows.
+        shots.sort(key=lambda s: -s["interestingness"])
+    else:
+        # No OpenCV / decode failure: carve evenly spaced windows so the long
+        # video is still split into short clips instead of one flat timeline.
+        cursor = 0.0
+        for length in durations:
+            if cursor + length > duration:
+                cursor = max(0.0, duration - length)
+            shots.append({
+                "start": round(cursor, 3),
+                "end": round(cursor + length, 3),
+                "duration": round(length, 3),
+                "interestingness": 0.0,
+            })
+            cursor += length
+
+    for index, shot in enumerate(shots):
+        shot["clip"] = str(clip)
+        shot["index"] = index
+        shot["method"] = method
+
+    timeline_cuts: list[float] = []
+    cursor = 0.0
+    for shot in shots:
+        cursor += float(shot["duration"])
+        timeline_cuts.append(round(cursor, 3))
+
+    return {
+        "enabled": True,
+        "long_video": True,
+        "method": method,
+        "style": style,
+        "shots": shots,
+        "total": round(cursor, 3),
+        "timeline_cuts": timeline_cuts,
+        "target_duration": round(float(target_duration), 3),
+        "shard_seconds": [round(float(s["duration"]), 3) for s in shots],
+        "frames_sampled": len(frames),
+        "source_duration": round(duration, 3),
+    }
+
+
 __all__ = [
     "analyze_clip",
     "plan_shot_selection",
+    "plan_long_video_shots",
     "trim_window",
     "STYLE_WEIGHTS",
     "MIN_WINDOW",
     "MAX_WINDOW",
+    "DEFAULT_SAMPLES",
+    "MAX_SAMPLES",
     "HAS_OPENCV",
 ]

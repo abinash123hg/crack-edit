@@ -716,6 +716,8 @@ def build_plan(
     sync_text_to_beats: bool = False,
     beat_times: Sequence[float] | None = None,
     logo_intro: bool = False,
+    cut_points: Sequence[float] | None = None,
+    beat_locked: bool = False,
     fps: float = 30.0,
 ) -> dict[str, Any]:
     """Build a validated-ready edit plan with retention enforcement."""
@@ -766,9 +768,25 @@ def build_plan(
     # Internal cut grid uses the detected beats directly so cuts stay within
     # the QA gate's onset-sync tolerance.  Grid points are only used for
     # snapping inside _split_long_shots.
-    cut_grid_base = list(beat_cuts)
+    # Long-video mode hands in the exact boundaries chosen from the music
+    # (see audio.select_cut_points), so the cuts are locked to strong beats
+    # instead of being re-derived here.
+    cut_grid_base = (
+        [float(point) for point in cut_points if 0.0 < float(point) < duration]
+        if cut_points
+        else list(beat_cuts)
+    )
     # ---- Drop-aware pipeline (optional, only when drop_time is given) ----
-    if drop_time is not None:
+    if drop_time is not None and beat_locked:
+        drop_time = float(drop_time)
+        extra: list[float] = []
+        if 0.0 < drop_time < duration - 0.05:
+            extra = [round(drop_time, 3), round(drop_time + 2.0 / fps, 3)]
+            if drop2_time is not None and 0.0 < float(drop2_time) < duration - 0.05:
+                extra += [round(float(drop2_time), 3), round(float(drop2_time) + 2.0 / fps, 3)]
+        # Keep the locked beat boundaries and only add the drop flash on top.
+        cut_grid = _dedupe_sorted(cut_grid_base + extra)
+    elif drop_time is not None:
         drop_time = float(drop_time)
         pre_drop = [c for c in cut_grid_base if c < drop_time]
         post_drop_raw = [c for c in cut_grid_base if c >= drop_time]
@@ -888,18 +906,28 @@ def build_plan(
         }
 
     # ---- Retention enforcement -------------------------------------------
-    if fast or duration >= 1.2:
+    # A beat-locked timeline already opens with a shot inside the 1.5 s
+    # deadline, so inserting the forced hook/first cut here would slide a cut
+    # off the beat.  Only the free-form path needs that enforcement.
+    if not beat_locked and (fast or duration >= 1.2):
         cut_grid = _enforce_hook_and_first_cut(
             cut_grid, duration, beats or grid_points, bass_hits or []
         )
-    if bass_hits and not grid_points:
+    if bass_hits and not grid_points and not beat_locked:
         # Balancing pulls cuts halfway to a bass hit, which is only wanted when
         # there is no tempo grid to snap to.
         cut_grid = _balance_cuts_to_bass(cut_grid, bass_hits)
     max_shot = min(MAX_SHOT_SECONDS, float(niche_params.get("max_shot_seconds", MAX_SHOT_SECONDS)))
-    points = _split_long_shots(
-        cut_grid, duration, max_shot=max_shot, grid=grid_points or None
-    )
+    if beat_locked:
+        # Beat-locked entries are already spaced 1.5–2.5 s apart; subdividing
+        # them (e.g. a niche's 1 s max shot) would slide cuts off the beat.
+        points = [0.0] + [
+            c for c in _dedupe_sorted(cut_grid) if 0.0 < c < duration
+        ] + [round(duration, 3)]
+    else:
+        points = _split_long_shots(
+            cut_grid, duration, max_shot=max_shot, grid=grid_points or None
+        )
     drop_times = [t for t in (drop_time, drop2_time) if t is not None]
     # logo_intro holds the opening 1.4s (black + logo reveal); the first real
     # cut is pushed after the intro so it is never sliced by the reveal.
@@ -970,6 +998,8 @@ def build_plan(
         "sync_text_to_beats": bool(sync_text_to_beats),
         "beat_times": [round(float(v), 3) for v in (beat_times or beats or [])][:200],
         "logo_intro": bool(logo_intro),
+        "beat_locked": bool(beat_locked),
+        "cut_points": [round(float(v), 3) for v in (cut_points or [])][:64],
         "intro": intro_meta,
         "flash_frames": sorted(
             {

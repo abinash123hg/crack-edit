@@ -11,7 +11,12 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from .core.audio import analyze_beats, detect_drops, detect_onsets_energy_delta
+from .core.audio import (
+    analyze_beats,
+    detect_drops,
+    detect_onsets_energy_delta,
+    select_cut_points,
+)
 from .core.grade import (
     CC_PRESETS,
     ENHANCERS,
@@ -47,7 +52,11 @@ from .core.planner import (
     write_retention_plan,
 )
 from .core.reframe import reframe_to_portrait
-from .core.visual_analysis import plan_shot_selection, trim_window
+from .core.visual_analysis import (
+    plan_long_video_shots,
+    plan_shot_selection,
+    trim_window,
+)
 from .core.render import detect_hardware_encoder, make_proxy, render_video, resolve_quality
 from .core.speed_ramp import apply_speed_ramp
 from .core.pro_pipeline import burn_subtitles, mix_audio_tracks, quality_check, transcribe_to_srt
@@ -57,6 +66,10 @@ from .hardware_profile import detect_profile
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+# A single upload at least this long is treated as a "long video" and split
+# into 8–9 strong short clips instead of being used as one flat timeline.
+LONG_VIDEO_MIN_SECONDS = 8.0
 
 from tools.qa.gate import evaluate_video  # noqa: E402
 
@@ -208,47 +221,115 @@ async def build_source(
     *,
     style: str = "velocity_punch",
     smart_shot_selection: bool = True,
+    long_video_mode: str = "auto",
+    beat_interval: float | None = None,
+    beat_cuts: list[float] | None = None,
 ) -> tuple[Path, float, dict]:
     """Join the uploads into one silent source and pick the best window per clip.
 
-    Returns ``(source, duration, shot_selection)``.  When smart selection is on
-    each clip contributes its highest-scoring 1.2–2.8 s window instead of its
-    opening seconds; if anything about that fails we fall back to the original
-    full-length join so a render never breaks over analysis.
+    Three paths:
+
+    * **multiple short clips** – each contributes its highest-scoring
+      1.2–2.8 s window (``plan_shot_selection``);
+    * **one long video** – `long_video_mode` (``auto``/``on``) splits it into 8–9
+      non-overlapping strong clips of ~1.5–2.5 s (``plan_long_video_shots``),
+      trimmed in playback order so cuts fall on ``beat_cuts``;
+    * **anything else** – the original full-length join, so a render never
+      breaks over analysis.
+
+    Every path trims with ``-an`` and joins with ``-an``; the original audio is
+    dropped here so the music track is the only sound in the export.
     """
     source, clip_paths, total = await prepare_inputs(video, clips, folder)
-    if not clip_paths or len(clip_paths) < 2:
-        return source, total, {"enabled": False, "reason": "single_source"}
 
-    joined = folder / "joined.mp4"
-    selection: dict = {"enabled": False, "reason": "disabled"}
-    if smart_shot_selection:
-        try:
-            selection = plan_shot_selection(
-                clip_paths, style=style, max_total=MAX_COMBINED_SECONDS
-            )
-            shots_dir = folder / "shots"
-            trimmed: list[Path] = []
-            for shot in selection.get("shots") or []:
-                trimmed.append(
-                    trim_window(
-                        shot["clip"],
-                        shots_dir / f"shot_{shot['index'] + 1:02d}.mp4",
-                        float(shot["start"]),
-                        float(shot["duration"]),
-                    )
+    # ---- Multi-clip path (unchanged behaviour) --------------------------
+    if clip_paths and len(clip_paths) >= 2:
+        joined = folder / "joined.mp4"
+        selection: dict = {"enabled": False, "reason": "disabled"}
+        if smart_shot_selection:
+            try:
+                selection = plan_shot_selection(
+                    clip_paths, style=style, max_total=MAX_COMBINED_SECONDS
                 )
-            if len(trimmed) >= 2:
-                join_video_clips(trimmed, joined)
-                info = probe(joined)
-                selection["enabled"] = True
-                return joined, float(info["duration"]), selection
-        except Exception as exc:  # analysis must never block an edit
-            selection = {"enabled": False, "reason": "fallback", "error": str(exc)[:200]}
+                shots_dir = folder / "shots"
+                trimmed: list[Path] = []
+                for shot in selection.get("shots") or []:
+                    trimmed.append(
+                        trim_window(
+                            shot["clip"],
+                            shots_dir / f"shot_{shot['index'] + 1:02d}.mp4",
+                            float(shot["start"]),
+                            float(shot["duration"]),
+                        )
+                    )
+                if len(trimmed) >= 2:
+                    join_video_clips(trimmed, joined)
+                    info = probe(joined)
+                    selection["enabled"] = True
+                    return joined, float(info["duration"]), selection
+            except Exception as exc:  # analysis must never block an edit
+                selection = {"enabled": False, "reason": "fallback", "error": str(exc)[:200]}
 
-    join_video_clips(clip_paths, joined)
-    info = probe(joined)
-    return joined, float(info["duration"]), selection
+        join_video_clips(clip_paths, joined)
+        info = probe(joined)
+        return joined, float(info["duration"]), selection
+
+    # ---- Long-video path: split ONE long upload into short strong clips --
+    if video and video.filename and not clip_paths:
+        try:
+            source_duration = float(probe(source).get("duration") or total)
+        except Exception:
+            source_duration = float(total)
+        wants_split = (
+            str(long_video_mode).lower() == "on"
+            or (
+                str(long_video_mode).lower() not in ("off", "multi_clip")
+                and source_duration >= LONG_VIDEO_MIN_SECONDS
+            )
+        )
+        if wants_split and source_duration >= 4.0:
+            try:
+                selection = plan_long_video_shots(
+                    source,
+                    style=style,
+                    beat_interval=beat_interval,
+                    beat_cuts=beat_cuts,
+                )
+                shots_dir = folder / "shots"
+                trimmed = []
+                for shot in selection.get("shots") or []:
+                    trimmed.append(
+                        trim_window(
+                            shot["clip"],
+                            shots_dir / f"shot_{shot['index'] + 1:02d}.mp4",
+                            float(shot["start"]),
+                            float(shot["duration"]),
+                        )
+                    )
+                if len(trimmed) >= 3:
+                    joined = folder / "joined.mp4"
+                    # -an in both the trim and the join removes the source audio.
+                    join_video_clips(trimmed, joined)
+                    info = probe(joined)
+                    cuts: list[float] = []
+                    cursor = 0.0
+                    for shot in selection.get("shots") or []:
+                        cursor += float(shot["duration"])
+                        cuts.append(round(cursor, 3))
+                    selection["timeline_cuts"] = cuts
+                    selection["enabled"] = True
+                    return joined, float(info["duration"]), selection
+            except Exception as exc:  # never block an edit on the splitter
+                return source, source_duration, {
+                    "enabled": False,
+                    "long_video": True,
+                    "reason": "long_video_fallback",
+                    "error": str(exc)[:200],
+                }
+
+        return source, source_duration, {"enabled": False, "reason": "single_source"}
+
+    return source, total, {"enabled": False, "reason": "single_source"}
 
 
 def _analysis_file(folder: Path) -> Path:
@@ -629,49 +710,77 @@ async def _analyze_inputs(
     smart_shot_selection: bool = True,
     drop_time_override: float | None = None,
     logo_intro: bool = False,
+    long_video_mode: str = "auto",
 ) -> tuple[Path, float, int, Path | None, dict, dict, dict, dict]:
     clip_count = len([c for c in (clips or []) if c and c.filename]) or 1
     chosen_style = _resolve_requested_style(prompt, style, niche, preset)
-    source, duration, shot_selection = await build_source(
-        video, clips, folder, style=chosen_style, smart_shot_selection=smart_shot_selection
-    )
+
+    # Save the music first.  A long single video is split into short clips whose
+    # lengths come from this track's strong beats, so the beat analysis has to
+    # run before the source is built (it used to run after).
     audio_path = None
     if audio and audio.filename:
         audio_path = await save_upload(audio, folder, "audio")
     beats_info = {"beats": [], "bass_hits": [], "bpm": None, "confidence": 0.0, "lead_ms": -35.0}
     drop_time = None
     drop2_time = None
-    onsets = []
+    onsets: list[float] = []
+    beat_interval: float | None = None
+    music_cut_points: list[float] = []
     if audio_path:
         try:
-            beats_info = analyze_beats(audio_path, duration)
+            music_duration = float(probe(audio_path).get("duration") or MAX_COMBINED_SECONDS)
+        except Exception:
+            music_duration = float(MAX_COMBINED_SECONDS)
+        try:
+            beats_info = analyze_beats(audio_path, music_duration)
         except Exception:
             beats_info = {"beats": [], "bass_hits": [], "bpm": None, "confidence": 0.0, "lead_ms": -35.0}
         try:
-            onsets = detect_onsets_energy_delta(audio_path, duration)
+            grid = beats_info.get("grid") or {}
+            beat_interval = float(grid.get("step") or 0.0) or (
+                60.0 / float(beats_info["bpm"]) if beats_info.get("bpm") else None
+            )
+        except Exception:
+            beat_interval = None
+        try:
+            onsets = detect_onsets_energy_delta(audio_path, music_duration)
             if drop_time_override is not None:
                 drop_time = float(drop_time_override)
-                drops = [drop_time]
                 # Still detect drop2 from the track
                 try:
-                    all_drops = detect_drops(audio_path, duration)
+                    all_drops = detect_drops(audio_path, music_duration)
                     # If there's a second drop not near the override, use it
                     drop2_candidates = [d for d in all_drops if abs(d - drop_time) > 3.0]
                     drop2_time = drop2_candidates[0] if drop2_candidates else (all_drops[1] if len(all_drops) > 1 else None)
                 except Exception:
                     drop2_time = None
             else:
-                drops = detect_drops(audio_path, duration)
+                drops = beats_info.get("drops")
+                if drops is None:
+                    drops = detect_drops(audio_path, music_duration)
                 drop_time = drops[0] if drops else None
                 drop2_time = drops[1] if len(drops) > 1 else None
         except Exception:
-            drops = []
             onsets = []
             drop_time = drop_time_override if drop_time_override is not None else None
             drop2_time = None
+        # Strong cut points: ~1.7 s apart, each on the strongest (kick) beat, so
+        # a phonk track yields 8–9 shots instead of a per-beat strobe.
+        try:
+            music_cut_points = select_cut_points(
+                beats_info.get("quantized") or beats_info.get("beats") or [],
+                beats_info.get("bass_hits") or [],
+                duration=music_duration,
+                drop_times=[t for t in (drop_time, drop2_time) if t is not None],
+                max_points=9,
+            )
+        except Exception:
+            music_cut_points = []
         beats_info["drop_time"] = drop_time
         beats_info["drop2_time"] = drop2_time
         beats_info["onsets"] = onsets
+        beats_info["strong_beats"] = beats_info.get("strong_beats") or music_cut_points
         # Cut on the union of detected beats and energy-delta onsets so quiet
         # sections still get on-grid cuts (and the QA gate scores them against
         # the same grid).  This keeps cut-to-onset sync high end to end.
@@ -681,6 +790,28 @@ async def _analyze_inputs(
         )
         if merged:
             beats_info["beats"] = merged
+
+    source, duration, shot_selection = await build_source(
+        video,
+        clips,
+        folder,
+        style=chosen_style,
+        smart_shot_selection=smart_shot_selection,
+        long_video_mode=long_video_mode,
+        beat_interval=beat_interval,
+        beat_cuts=music_cut_points,
+    )
+    long_video = bool(shot_selection.get("long_video"))
+    cut_points: list[float] | None = None
+    if long_video:
+        boundaries = [float(c) for c in shot_selection.get("timeline_cuts") or []]
+        # Internal cuts only; build_plan appends the timeline end itself.
+        cut_points = boundaries[:-1] if len(boundaries) > 1 else None
+        # A drop outside the ~15 s excerpt cannot be cut on; ignore it.
+        if drop_time is not None and drop_time >= duration - 0.1:
+            drop_time = None
+        if drop2_time is not None and drop2_time >= duration - 0.1:
+            drop2_time = None
 
     plan = build_plan(
         duration,
@@ -692,6 +823,8 @@ async def _analyze_inputs(
         drop_time=drop_time,
         drop2_time=drop2_time,
         logo_intro=bool(logo_intro),
+        cut_points=cut_points,
+        beat_locked=long_video,
     )
     studio = _studio_payload(
         wm_brand, wm_style, camera_mode, cutout_mode, punch_intensity,
@@ -700,6 +833,8 @@ async def _analyze_inputs(
     plan["quality"] = quality or "auto"
     plan["shot_selection"] = {
         "enabled": bool(shot_selection.get("enabled")),
+        "long_video": long_video,
+        "method": shot_selection.get("method"),
         "style": shot_selection.get("style"),
         "total": shot_selection.get("total"),
         "shots": shot_selection.get("shots") or [],
@@ -737,6 +872,7 @@ async def analyze(
     smart_shot_selection: bool = Form(True),
     drop_time: float | None = Form(None),
     logo_intro: bool = Form(False),
+    long_video_mode: str = Form("auto"),
     transition_style: str = Form(""),
     cc_preset: str = Form(""),
     cc_intensity: float = Form(1.0),
@@ -760,6 +896,7 @@ async def analyze(
             enable_text_behind, quality, smart_shot_selection,
             drop_time_override=drop_time,
             logo_intro=logo_intro,
+            long_video_mode=long_video_mode,
         )
         plan = _apply_text_options(
             plan, video_text, text_template, text_placement,
@@ -824,6 +961,7 @@ async def render(
     smart_shot_selection: bool = Form(True),
     drop_time: float | None = Form(None),
     logo_intro: bool = Form(False),
+    long_video_mode: str = Form("auto"),
     transition_style: str = Form(""),
     cc_preset: str = Form(""),
     cc_intensity: float = Form(1.0),
@@ -864,6 +1002,7 @@ async def render(
                 enable_text_behind, quality, smart_shot_selection,
                 drop_time_override=drop_time,
                 logo_intro=logo_intro,
+                long_video_mode=long_video_mode,
             )
 
         edit_plan = base_plan
@@ -1078,6 +1217,7 @@ async def edit(
     smart_shot_selection: bool = Form(True),
     drop_time: float | None = Form(None),
     logo_intro: bool = Form(False),
+    long_video_mode: str = Form("auto"),
     transition_style: str = Form(""),
     cc_preset: str = Form(""),
     cc_intensity: float = Form(1.0),
@@ -1094,7 +1234,11 @@ async def edit(
     folder.mkdir(parents=True, exist_ok=True)
 
     try:
-        source, duration = await build_source(video, clips, folder)
+        # build_source returns (source, duration, shot_selection); keep the
+        # legacy /api/edit route working and let a long upload split too.
+        source, duration, _shot_selection = await build_source(
+            video, clips, folder, long_video_mode=long_video_mode
+        )
         audio_path = None
         if audio and audio.filename:
             audio_path = await save_upload(audio, folder, "audio")
