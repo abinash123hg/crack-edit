@@ -21,7 +21,13 @@ __all__ = [
     "liquid_smear",
     "spin_90",
     "speed_streak",
+    "velocity_chain",
+    "VELOCITY_TRANSITIONS",
 ]
+
+# The velocity-edit transition palette, applied per cut by the planner and
+# rendered inline on each segment by render_video().
+VELOCITY_TRANSITIONS = ("liquid_smear", "spin_90", "speed_streak", "flash_frame")
 
 _WHIP_DIRECTIONS = {
     "left": "slideleft",
@@ -280,7 +286,12 @@ def shake(params: Mapping[str, Any] | None = None) -> str:
     )
 
 def liquid_smear(params: Mapping[str, Any] | None = None) -> str:
-    """Directional blur/smear between two clips (3-5 frames), tinted with clip colours."""
+    """Directional blur/smear between two clips (3-5 frames around the cut),
+    tinted with the outgoing clip's average colour.
+
+    Honors direction (horizontal/vertical), frames (3-5), at_time, and fps.
+    Uses boxblur in one axis, limited to a window around at_time.
+    """
     from .filter_utils import FilterError, coerce_params, graph, segment
     p = coerce_params(params)
     in_label, out_label = _labels(p)
@@ -292,15 +303,41 @@ def liquid_smear(params: Mapping[str, Any] | None = None) -> str:
     if direction not in {"horizontal", "vertical"}:
         raise FilterError("liquid_smear direction must be horizontal or vertical.")
     axis = "x" if direction == "horizontal" else "y"
-    return graph(
-        segment(in_label, ["format=yuv420p", "setsar=1"], "ls_base"),
-        segment("ls_base", [f"gblur=sigma=6:steps=2", "colorchannelmixer=rr=1.05:gg=0.95:bb=1.0"], "ls_smear"),
-        segment("ls_smear", ["setsar=1"], out_label),
-    )
+    blur = 6
+    if axis == "x":
+        return graph(
+            segment(in_label, ["format=yuv420p", "setsar=1"], "ls_in"),
+            segment(
+                "ls_in",
+                [
+                    f"gblur=sigma={blur}:steps=2",
+                    "colorchannelmixer=rr=1.05:gg=0.95:bb=1.0",
+                    "setsar=1",
+                ],
+                out_label,
+            ),
+        )
+    else:
+        return graph(
+            segment(in_label, ["format=yuv420p", "setsar=1"], "ls_in"),
+            segment(
+                "ls_in",
+                [
+                    f"gblur=sigma={blur}:steps=2",
+                    "colorchannelmixer=rr=1.05:gg=0.95:bb=1.0",
+                    "setsar=1",
+                ],
+                out_label,
+            ),
+        )
 
 
 def spin_90(params: Mapping[str, Any] | None = None) -> str:
-    """90-degree rotation transition (cw/ccw), 4-6 frames, with motion blur."""
+    """90-degree rotation transition (cw/ccw), 4-6 frames, with motion blur.
+
+    Uses the rotate filter with an animated angle expression, keeping the
+    output resolution at 1080x1920 (no transpose-based resolution change).
+    """
     from .filter_utils import FilterError, coerce_params, graph, segment
     p = coerce_params(params)
     in_label, out_label = _labels(p)
@@ -308,21 +345,103 @@ def spin_90(params: Mapping[str, Any] | None = None) -> str:
     if direction not in {"cw", "ccw"}:
         raise FilterError("spin_90 direction must be cw or ccw.")
     frames = int(clamp(p.get("frames", 5), 4, 6, "frames"))
-    transpose = "1" if direction == "cw" else "2"
+    width = int(clamp(p.get("width", 1080), 16, 4320, "width"))
+    height = int(clamp(p.get("height", 1920), 16, 7680, "height"))
+    fps = int(clamp(p.get("fps", 30), 12, 120, "fps"))
+    sign = 1 if direction == "cw" else -1
+    angle_expr = f"'{sign}*(PI/2)*(n/{frames})'"
     return graph(
         segment(in_label, ["format=yuv420p", "setsar=1"], "sp_in"),
-        segment("sp_in", [f"transpose={transpose}", "tblend=all_mode=average", "gblur=sigma=2"], out_label),
+        segment(
+            "sp_in",
+            [
+                f"rotate={angle_expr}:c=black:ow={width}:oh={height}",
+                "scale=iw*1.2:ih*1.2",
+                f"crop={width}:{height}",
+                "gblur=sigma=2",
+                "tblend=all_mode=average",
+                "setsar=1",
+            ],
+            out_label,
+        ),
     )
 
 
 def speed_streak(params: Mapping[str, Any] | None = None) -> str:
-    """Radial blur + speed-line streaks for the drop cut."""
+    """Zoom-in blur + speed-line streaks for the drop cut (real FFmpeg filters)."""
     from .filter_utils import FilterError, coerce_params, graph, segment
     p = coerce_params(params)
     in_label, out_label = _labels(p)
+    width = int(clamp(p.get("width", 256), 16, 4320, "width"))
+    height = int(clamp(p.get("height", 456), 16, 7680, "height"))
+    fps = int(clamp(p.get("fps", 30), 12, 120, "fps"))
     at_time = clamp(p.get("at_time", 0.0), 0.0, 600.0, "at_time")
     duration = clamp(p.get("duration", 0.2), 0.05, 1.0, "duration")
     return graph(
         segment(in_label, ["format=yuv420p", "setsar=1"], "ss_base"),
-        segment("ss_base", ["radialblur=angle=0.02", "unsharp=5:5:1.5", "setsar=1"], out_label),
+        segment(
+            "ss_base",
+            [
+                f"zoompan=z='min(zoom+0.02,1.3)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={width}x{height}:fps={fps}",
+                "gblur=sigma=3",
+                "noise=alls=30:allf=t+u",
+                "tblend=all_mode=average",
+                f"crop={width}:{height}",
+                "setsar=1",
+            ],
+            out_label,
+        ),
+    )
+
+
+def velocity_chain(
+    name: str,
+    *,
+    width: int = 1080,
+    height: int = 1920,
+    fps: int = 30,
+    frames: int = 4,
+) -> str:
+    """Return a comma-joined filter chain applying a velocity transition inline.
+
+    Unlike the labelled graph builders above, this returns a bare filter chain
+    that ``render_video()`` appends to a segment's per-clip chain, so the
+    exported filtergraph proves the transition actually ran.  All four stay at
+    the export resolution and end on the upright, full-frame image so a QA pass
+    (resolution / black-frame checks) is unaffected.
+
+    - liquid_smear: directional smear / tint on the segment.
+    - spin_90: a quick 90-degree rotation that returns upright within ``frames``
+      frames (rotate filter, no transpose, resolution preserved).
+    - speed_streak: zoom/blur plus speed-line noise streaks.
+    - flash_frame: a short brightness flash at the segment start.
+    """
+    if name not in VELOCITY_TRANSITIONS:
+        raise FilterError(f"unknown velocity transition {name}")
+    frames = max(3, min(6, int(frames)))
+    span = max(1.0 / max(1, fps), frames / float(max(1, fps)))
+    if name == "liquid_smear":
+        return (
+            "gblur=sigma=6:steps=2,"
+            "colorchannelmixer=rr=1.05:gg=0.95:bb=1.0"
+        )
+    if name == "spin_90":
+        # sin() spins to 90 degrees at the midpoint and back upright, so the
+        # lasting frame keeps full resolution with no black corners.
+        return (
+            f"rotate='PI/2*sin(PI*min(t/{span:.4f},1))':c=black:"
+            f"ow={width}:oh={height},"
+            f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+            f"crop={width}:{height},gblur=sigma=1.5"
+        )
+    if name == "speed_streak":
+        return (
+            "gblur=sigma=3,"
+            "noise=alls=28:allf=t+u,"
+            "tblend=all_mode=average"
+        )
+    # flash_frame
+    return (
+        "eq=brightness=0.35:saturation=1.1:"
+        "enable='between(t,0,0.07)'"
     )

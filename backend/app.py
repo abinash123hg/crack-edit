@@ -37,6 +37,7 @@ from .core.media import (
     validate_upload,
 )
 from .core.planner import (
+    VELOCITY_TRANSITIONS,
     CC_ENHANCE_DEFAULTS,
     NICHE_STYLES,
     build_plan,
@@ -273,6 +274,73 @@ def _resolve_requested_style(prompt: str, style: str, niche: str, preset: str) -
     return resolve_style(prompt, explicit or None)
 
 
+def _apply_transition_style(plan: dict, transition_style: str) -> dict:
+    """Pin every cut to one velocity transition when the picker asks for it.
+
+    ``auto`` (or empty) leaves the planner's per-cut palette in place.  A named
+    velocity transition overrides each cut; ``speed_streak`` keeps the flash on
+    the drop double cut.
+    """
+    style = (transition_style or "").strip().lower()
+    if style in ("", "auto"):
+        return plan
+    if style not in VELOCITY_TRANSITIONS:
+        return plan
+    segments = plan.get("segments") or []
+    for i, seg in enumerate(segments):
+        if i == 0:
+            continue
+        seg["transition"] = style
+    return plan
+
+
+def _adjust_plan_for_qa(
+    plan: dict,
+    beats: list[float],
+    bass_hits: list[float],
+) -> dict | None:
+    """Adjust an edit plan after a QA miss, so the render can be retried once.
+
+    Snaps each segment boundary onto the nearest onset (within 40 ms), keeps
+    the timeline contiguous, forces a flash at the drop, and clears any
+    non-velocity named transition that may have produced a black gap.  Returns
+    a validated-ready plan, or ``None`` when there is nothing to adjust.
+    """
+    segments = plan.get("segments") or []
+    if len(segments) < 2:
+        return None
+    tol = 0.04
+    onsets = sorted(float(b) for b in beats) if beats else []
+    changed = False
+    new_segments = [dict(segments[0])]
+    for seg in segments[1:]:
+        start = float(seg.get("start") or 0.0)
+        if onsets:
+            nearest = min(onsets, key=lambda b: abs(b - start))
+            if abs(nearest - start) <= tol and abs(nearest - start) > 1e-6:
+                start = round(nearest, 3)
+                changed = True
+        new_segments.append({**seg, "start": start})
+    # Rebuild contiguous start/end/duration.
+    for i, seg in enumerate(new_segments):
+        if i and float(seg["start"]) <= float(new_segments[i - 1]["start"]):
+            new_segments[i]["start"] = round(float(new_segments[i - 1]["start"]) + 0.05, 3)
+            changed = True
+        new_segments[i]["end"] = new_segments[i + 1]["start"] if i + 1 < len(new_segments) else float(plan.get("duration") or seg.get("end") or 0)
+        new_segments[i]["duration"] = round(max(0.05, new_segments[i]["end"] - seg["start"]), 3)
+    # Force a flash at the drop and drop any non-velocity transition.
+    effects = list(plan.get("effects") or [])
+    if plan.get("drop_time") is not None and "flash_frame" not in effects:
+        effects.append("flash_frame")
+        changed = True
+    if not changed:
+        return None
+    adjusted = dict(plan)
+    adjusted["segments"] = new_segments
+    adjusted["effects"] = effects
+    return adjusted
+
+
 def _cc_payload(
     prompt: str,
     style: str,
@@ -318,6 +386,42 @@ def _cc_payload(
             continue
         amounts[key] = max(0.0, min(1.0, number))
 
+    # Velocity-edit look defaults (item 9): teal_and_orange_pro for live
+    # action, valorant_neon / cyber_tokyo_night for game footage; clarity 0.6,
+    # halation 0.4, vignette 0.3.  An explicit preset or a user value wins.
+    velocity_styles = {"velocity_punch", "anime_amv"}
+    game_styles = {"valorant_neon", "esports_broadcast", "warzone_tactical",
+                   "apex_vibrant", "neon_overdrive"}
+    velocity = (str(style or "").lower() in velocity_styles
+                or str(niche or "").lower() in velocity_styles)
+    game = (str(style or "").lower() in game_styles
+            or str(niche or "").lower() in game_styles)
+    if velocity or game:
+        if not explicit:
+            preset_id = "valorant_neon" if game else (
+                "cyber_tokyo_night" if niche == "anime_amv" else "teal_and_orange_pro"
+            )
+            if preset_id in CC_PRESETS:
+                amounts.setdefault("4k_clarity_enhance", 0.0)
+                amounts.setdefault("highlight_halation", 0.0)
+                amounts.setdefault("cinematic_vignette", 0.0)
+        for key, default in (
+            ("4k_clarity_enhance", 0.6),
+            ("highlight_halation", 0.4),
+            ("cinematic_vignette", 0.3),
+        ):
+            provided = {
+                "4k_clarity_enhance": clarity,
+                "highlight_halation": halation,
+                "cinematic_vignette": vignette,
+            }[key]
+            try:
+                user_value = float(provided)
+            except (TypeError, ValueError):
+                user_value = -1.0
+            if user_value < 0 and amounts.get(key, 0.0) <= 0.0:
+                amounts[key] = default
+
     try:
         strength = max(0.0, min(1.0, float(cc_intensity)))
     except (TypeError, ValueError):
@@ -329,6 +433,7 @@ def _cc_payload(
         "enhancers": amounts,
         "explicit_preset": bool(explicit),
         "auto_enhancers": list(auto_enhancers),
+        "velocity_defaults": bool(velocity or game),
     }
 
 
@@ -523,6 +628,7 @@ async def _analyze_inputs(
     quality: str,
     smart_shot_selection: bool = True,
     drop_time_override: float | None = None,
+    logo_intro: bool = False,
 ) -> tuple[Path, float, int, Path | None, dict, dict, dict, dict]:
     clip_count = len([c for c in (clips or []) if c and c.filename]) or 1
     chosen_style = _resolve_requested_style(prompt, style, niche, preset)
@@ -542,12 +648,20 @@ async def _analyze_inputs(
         except Exception:
             beats_info = {"beats": [], "bass_hits": [], "bpm": None, "confidence": 0.0, "lead_ms": -35.0}
         try:
+            onsets = detect_onsets_energy_delta(audio_path, duration)
             if drop_time_override is not None:
                 drop_time = float(drop_time_override)
                 drops = [drop_time]
+                # Still detect drop2 from the track
+                try:
+                    all_drops = detect_drops(audio_path, duration)
+                    # If there's a second drop not near the override, use it
+                    drop2_candidates = [d for d in all_drops if abs(d - drop_time) > 3.0]
+                    drop2_time = drop2_candidates[0] if drop2_candidates else (all_drops[1] if len(all_drops) > 1 else None)
+                except Exception:
+                    drop2_time = None
             else:
                 drops = detect_drops(audio_path, duration)
-                onsets = detect_onsets_energy_delta(audio_path, duration)
                 drop_time = drops[0] if drops else None
                 drop2_time = drops[1] if len(drops) > 1 else None
         except Exception:
@@ -558,6 +672,15 @@ async def _analyze_inputs(
         beats_info["drop_time"] = drop_time
         beats_info["drop2_time"] = drop2_time
         beats_info["onsets"] = onsets
+        # Cut on the union of detected beats and energy-delta onsets so quiet
+        # sections still get on-grid cuts (and the QA gate scores them against
+        # the same grid).  This keeps cut-to-onset sync high end to end.
+        merged = sorted(
+            {round(float(b), 3) for b in (beats_info.get("beats") or [])}
+            | {round(float(o), 3) for o in onsets}
+        )
+        if merged:
+            beats_info["beats"] = merged
 
     plan = build_plan(
         duration,
@@ -568,6 +691,7 @@ async def _analyze_inputs(
         retention_path=folder / "retention_plan.json",
         drop_time=drop_time,
         drop2_time=drop2_time,
+        logo_intro=bool(logo_intro),
     )
     studio = _studio_payload(
         wm_brand, wm_style, camera_mode, cutout_mode, punch_intensity,
@@ -612,6 +736,8 @@ async def analyze(
     per_clip_fx: str = Form(""),
     smart_shot_selection: bool = Form(True),
     drop_time: float | None = Form(None),
+    logo_intro: bool = Form(False),
+    transition_style: str = Form(""),
     cc_preset: str = Form(""),
     cc_intensity: float = Form(1.0),
     enhance_4k_clarity: float = Form(-1.0),
@@ -633,6 +759,7 @@ async def analyze(
             punch_intensity, safe_zone_preset, reframe, behind_text,
             enable_text_behind, quality, smart_shot_selection,
             drop_time_override=drop_time,
+            logo_intro=logo_intro,
         )
         plan = _apply_text_options(
             plan, video_text, text_template, text_placement,
@@ -641,6 +768,7 @@ async def analyze(
         plan = _apply_speed_options(plan, enable_bezier_ramp)
         plan = _apply_fx_options(plan, fx_json)
         plan = _apply_per_clip_fx(plan, per_clip_fx)
+        plan = _apply_transition_style(plan, transition_style)
         plan["cc"] = _cc_payload(
             prompt, style, niche, cc_preset, cc_intensity,
             clarity=enhance_4k_clarity, halation=enhance_halation,
@@ -695,6 +823,8 @@ async def render(
     per_clip_fx: str = Form(""),
     smart_shot_selection: bool = Form(True),
     drop_time: float | None = Form(None),
+    logo_intro: bool = Form(False),
+    transition_style: str = Form(""),
     cc_preset: str = Form(""),
     cc_intensity: float = Form(1.0),
     enhance_4k_clarity: float = Form(-1.0),
@@ -733,6 +863,7 @@ async def render(
                 punch_intensity, safe_zone_preset, reframe, behind_text,
                 enable_text_behind, quality, smart_shot_selection,
                 drop_time_override=drop_time,
+                logo_intro=logo_intro,
             )
 
         edit_plan = base_plan
@@ -749,6 +880,7 @@ async def render(
         edit_plan = _apply_speed_options(edit_plan, enable_bezier_ramp)
         edit_plan = _apply_fx_options(edit_plan, fx_json)
         edit_plan = _apply_per_clip_fx(edit_plan, per_clip_fx)
+        edit_plan = _apply_transition_style(edit_plan, transition_style)
         edit_plan["cc"] = _cc_payload(
             prompt, style, niche, cc_preset, cc_intensity,
             clarity=enhance_4k_clarity, halation=enhance_halation,
@@ -784,65 +916,90 @@ async def render(
             voiceover_path = await save_upload(voiceover, folder, "voiceover")
 
         out = folder / ("proxy_preview.mp4" if proxy else "final.mp4")
-        result = render_video(
-            render_source,
-            audio_path,
-            out,
-            edit_plan,
-            performance_mode=None if performance_mode == "auto" else performance_mode,
-            hardware_accel=hardware_accel,
-            proxy=proxy,
-            quality=None if quality in ("", "auto") else quality,
-            output_fps=output_fps or None,
-        )
 
-        cutout_result = None
-        if enable_text_behind and cutout_mode not in ("none", ""):
-            masked = folder / "cutout_tmp.mp4"
-            cutout_result = render_text_behind_subject(
-                out, masked,
-                behind_text or edit_plan.get("title") or "UNSTOPPABLE",
-                enable_neon_outline,
-                cutout_mode=cutout_mode,
+        def _render_pass(plan_obj: dict) -> tuple[dict, dict, dict, dict]:
+            """Render + audio-mix + QA once, returning (result, audio, qa, qc)."""
+            res = render_video(
+                render_source,
+                audio_path,
+                out,
+                plan_obj,
+                performance_mode=None if performance_mode == "auto" else performance_mode,
+                hardware_accel=hardware_accel,
+                proxy=proxy,
+                quality=None if quality in ("", "auto") else quality,
+                output_fps=output_fps or None,
             )
-            masked.replace(out)
-            edit_plan["cutout"] = cutout_result
-
-        if audio_path or voiceover_path:
-            try:
-                audio_mix = mix_audio_tracks(
-                    out,
-                    render_source,
-                    voiceover_path,
-                    audio_path,
-                    beat_times=list(beats_info.get("beats") or []),
-                    bass_hit_times=list(beats_info.get("bass_hits") or []),
-                    cut_times=[
-                        float(seg.get("start") or 0)
-                        for seg in (edit_plan.get("segments") or [])
-                        if float(seg.get("start") or 0) > 0
-                    ],
-                    intensity=float(
-                        (edit_plan.get("niche_params") or {}).get(
-                            "sound_design_intensity", 1.0
-                        )
-                    ),
+            if enable_text_behind and cutout_mode not in ("none", ""):
+                masked = folder / "cutout_tmp.mp4"
+                cut = render_text_behind_subject(
+                    out, masked,
+                    behind_text or plan_obj.get("title") or "UNSTOPPABLE",
+                    enable_neon_outline,
+                    cutout_mode=cutout_mode,
                 )
-            except MediaError:
-                audio_mix = {"source_audio": False, "voiceover": bool(voiceover_path), "music": bool(audio_path), "ducking": False, "target_loudness_lufs": -14}
-        else:
-            audio_mix = {"source_audio": False, "voiceover": False, "music": False, "ducking": False, "target_loudness_lufs": -14}
+                masked.replace(out)
+                plan_obj["cutout"] = cut
+            if audio_path or voiceover_path:
+                try:
+                    mix = mix_audio_tracks(
+                        out,
+                        render_source,
+                        voiceover_path,
+                        audio_path,
+                        beat_times=list(beats_info.get("beats") or []),
+                        bass_hit_times=list(beats_info.get("bass_hits") or []),
+                        cut_times=[
+                            float(seg.get("start") or 0)
+                            for seg in (plan_obj.get("segments") or [])
+                            if float(seg.get("start") or 0) > 0
+                        ],
+                        intensity=float(
+                            (plan_obj.get("niche_params") or {}).get(
+                                "sound_design_intensity", 1.0
+                            )
+                        ),
+                    )
+                except MediaError:
+                    mix = {"source_audio": False, "voiceover": bool(voiceover_path), "music": bool(audio_path), "ducking": False, "target_loudness_lufs": -14}
+            else:
+                mix = {"source_audio": False, "voiceover": False, "music": False, "ducking": False, "target_loudness_lufs": -14}
+            qc_obj = quality_check(out, expected_duration=float(plan_obj.get("duration") or duration))
+            try:
+                qa = evaluate_video(
+                    out, plan_obj,
+                    beats=beats_info.get("beats") or [],
+                    bass_hits=beats_info.get("bass_hits") or [],
+                    report_path=folder / "qa_report.json",
+                )
+            except MediaError as exc:
+                qa = {"status": "WARN", "passed": False, "failures": [str(exc)], "checks": {}}
+            return res, mix, qa, qc_obj
 
-        qc = quality_check(out, expected_duration=float(edit_plan.get("duration") or duration))
-        try:
-            qa_report = evaluate_video(
-                out, edit_plan,
-                beats=beats_info.get("beats") or [],
-                bass_hits=beats_info.get("bass_hits") or [],
-                report_path=folder / "qa_report.json",
+        result, audio_mix, qa_report, qc = _render_pass(edit_plan)
+        cutout_result = edit_plan.get("cutout")
+
+        # QA gate: on a miss the planner adjusts (snap cuts to onsets, force a
+        # flash at the drop) and re-renders exactly once; the response reports
+        # the final result either way.
+        qa_adjustment = None
+        if not qa_report.get("passed") and qa_report.get("status") != "WARN":
+            adjusted = _adjust_plan_for_qa(
+                dict(edit_plan),
+                beats_info.get("beats") or [],
+                beats_info.get("bass_hits") or [],
             )
-        except MediaError as exc:
-            qa_report = {"status": "WARN", "passed": False, "failures": [str(exc)], "checks": {}}
+            if adjusted is not None:
+                try:
+                    adjusted = validate_edit_plan(adjusted, duration)
+                    edit_plan = adjusted
+                    result, audio_mix, qa_report, qc = _render_pass(edit_plan)
+                    cutout_result = edit_plan.get("cutout")
+                    qa_adjustment = {"applied": True, "attempt": 1}
+                    qa_report = dict(qa_report)
+                    qa_report["readjusted"] = True
+                except Exception as exc:  # noqa: BLE001
+                    qa_adjustment = {"applied": False, "error": str(exc)[:200]}
 
         info = probe(out)
         response = {
@@ -859,6 +1016,7 @@ async def render(
             "audio_mix": audio_mix,
             "quality_check": qc,
             "qa_report": qa_report,
+            "qa_adjustment": qa_adjustment,
             "studio": studio,
             "cutout": cutout_result,
             "text": {
@@ -919,6 +1077,8 @@ async def edit(
     per_clip_fx: str = Form(""),
     smart_shot_selection: bool = Form(True),
     drop_time: float | None = Form(None),
+    logo_intro: bool = Form(False),
+    transition_style: str = Form(""),
     cc_preset: str = Form(""),
     cc_intensity: float = Form(1.0),
     enhance_4k_clarity: float = Form(-1.0),

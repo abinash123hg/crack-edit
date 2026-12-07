@@ -1,0 +1,229 @@
+{
+  "status": "PASS",
+  "passed": true,
+  "video": "C:\\Users\\VICTUS\\.config\\freebuff-desktop\\local-projects\\0d7c0628-23f3-40cc-84d0-273d122ffea5\\tmp\\d633b9c0-ebb\\final.mp4",
+  "targets": {
+    "first_visual_hit_max": 1.0,
+    "first_audio_hit_max": 1.0,
+    "first_cut_max": 1.5,
+    "cut_to_onset_min_pct": 85.0,
+    "cut_to_bass_min_pct": 70.0,
+    "black_total_max": 0.5,
+    "black_frames_max": 4,
+    "lufs_target": -14.0,
+    "lufs_tolerance": 1.0,
+    "lra_max": 6.0,
+    "true_peak_max": -1.0,
+    "late_tolerance": 0.04
+  },
+  "probe": {
+    "duration": 6.0,
+    "width": 480,
+    "height": 854,
+    "fps": 0.0,
+    "video_codec": "h264",
+    "audio_codec": "aac",
+    "has_audio": true
+  },
+  "plan": {
+    "segments": 18,
+    "cuts": [
+      0.9,
+      1.196,
+      1.5,
+      1.799,
+      2.1,
+      2.4,
+      2.7,
+      3.0,
+      3.3,
+      3.6,
+      3.9,
+      4.0,
+      4.067,
+      4.5,
+      4.795,
+      5.1,
+      5.398
+    ],
+    "first_cut": 0.9,
+    "longest_shot": 0.9,
+    "hook_time": 0.9
+  },
+  "metrics": {
+    "first_visual_hit": 0.9,
+    "first_audio_hit": 0.0,
+    "cut_to_onset_sync_pct": 93.8,
+    "cut_to_bass_sync_pct": 93.8,
+    "black": {
+      "total_black_seconds": 0,
+      "longest_black_seconds": 0.0,
+      "segments": [],
+      "scan_error": null
+    },
+    "loudness": {
+      "measured_lufs": -14.41,
+      "measured_tp": -1.76,
+      "measured_lra": 0.2,
+      "measured_thresh": -24.41,
+      "target_offset": -0.0
+    }
+  },
+  "checks": {
+    "resolution": {
+      "passed": true,
+      "applicable": true,
+      "value": "480x854",
+      "target": "1080x1920 / 720x1280 / 480x854 / 540x960"
+    },
+    "video_codec": {
+      "passed": true,
+      "applicable": true,
+      "value": "h264",
+      "target": "h264 or hevc"
+    },
+    "audio_stream": {
+      "passed": true,
+      "applicable": true,
+      "value": "aac",
+      "target": "aac audio stream"
+    },
+    "first_visual_hit": {
+      "passed": true,
+      "applicable": true,
+      "value": 0.9,
+      "target": "<= 1.0s"
+    },
+    "first_audio_hit": {
+      "passed": true,
+      "applicable": true,
+      "value": 0.0,
+      "target": "<= 1.0s"
+    },
+    "first_cut": {
+      "passed": true,
+      "applicable": true,
+      "value": 0.9,
+      "target": "<= 1.5s"
+    },
+    "cut_to_onset_sync": {
+      "passed": true,
+      "applicable": true,
+      "value": 93.8,
+      "target": ">= 85.0%"
+    },
+    "cut_to_bass_sync": {
+      "passed": true,
+      "applicable": true,
+      "value": 93.8,
+      "target": ">= 70.0%"
+    },
+    "black_frames": {
+      "passed": true,
+      "applicable": true,
+      "value": 0,
+      "target": "<= 0.5s total"
+    },
+    "black_stretch": {
+      "passed": true,
+      "applicable": true,
+      "value": 0.0,
+      "target": "<= 4 frames"
+    },
+    "integrated_loudness": {
+      "passed": true,
+      "applicable": true,
+      "value": -14.41,
+      "target": "-14.0 +/- 1.0 LUFS"
+    },
+    "loudness_range": {
+      "passed": true,
+      "applicable": true,
+      "value": 0.2,
+      "target": "<= 6.0 LU"
+    },
+    "true_peak": {
+      "passed": true,
+      "applicable": true,
+      "value": -1.76,
+      "target": "<= -1.0 dBTP"
+    },
+    "text_safe_zone": {
+      "passed": true,
+      "applicable": true,
+      "value": 307.2,
+      "target": "inside top 14% / bottom 22% / right 12%"
+    },
+    "text_contrast": {
+      "passed": true,
+      "applicable": true,
+      "value": 21.0,
+      "target": ">= 4.5:1"
+    },
+    "text_skin_tone": {
+      "passed": true,
+      "applicable": true,
+      "value": true,
+      "target": "text colour not skin-toned"
+    },
+    "text_font_size": {
+      "passed": true,
+      "applicable": true,
+      "value": null,
+      "target": ">= 6% frame height"
+    },
+    "watermark": {
+      "passed": true,
+      "applicable": true,
+      "value": {
+        "brand": "EMERALD PULSE",
+        "opacity": 0.6
+      },
+      "target": "corner watermark at <= 60% opacity"
+    },
+    "watermark_position": {
+      "passed": true,
+      "applicable": true,
+      "value": "bl",
+      "target": "inside bottom-left/right safe zone (left 13% / right 12% / bottom 22%)"
+    },
+    "drop_hit": {
+      "passed": true,
+      "applicable": true,
+      "value": {
+        "drops": [
+          4.0
+        ],
+        "flash": true
+      },
+      "target": "cut + flash within 40ms of each drop"
+    },
+    "text_timing": {
+      "passed": true,
+      "applicable": true,
+      "value": {
+        "starts": [
+          0.3,
+          0.6,
+          0.615,
+          0.9,
+          1.196,
+          1.2,
+          1.5,
+          1.799
+        ],
+        "synced": true
+      },
+      "target": "each text start within 40ms of an onset"
+    }
+  },
+  "failures": [],
+  "av_sync_report": {
+    "first_visual_hit": 0.9,
+    "first_audio_hit": 0.0,
+    "offset_ms": -900.0,
+    "cut_to_onset_sync_pct": 93.8,
+    "cut_to_bass_sync_pct": 93.8
+  },
+  "report_path": "C:\\Users\\VICTUS\\.config\\freebuff-desktop\\local-projects\\0d7c0628-23f3-40cc-84d0-273d122ffea5\\tmp\\d633b9c0-ebb\\final.qa_report.json"
+}

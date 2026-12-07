@@ -248,6 +248,9 @@ function formData(reuseAnalysis = false) {
   data.append("text_template", $("textTemplate").value || "royal_gold");
   data.append("text_placement", $("textPlacement").value || "center_3d");
   data.append("sync_text_to_beats", $("syncTextToBeats").checked ? "true" : "false");
+  if ($("logoIntro")) data.append("logo_intro", $("logoIntro").checked ? "true" : "false");
+  if ($("dropTime") && $("dropTime").value !== "") data.append("drop_time", $("dropTime").value);
+  if ($("velocityTransitions") && $("velocityTransitions").value !== "auto") data.append("transition_style", $("velocityTransitions").value);
   data.append("fx_json", JSON.stringify(fxPayload()));
   data.append("per_clip_fx", $("perClipFx").value || "");
 
@@ -293,6 +296,12 @@ $("analyze").addEventListener("click", async () => {
     $("plan").textContent = JSON.stringify({style: result.style, source: result.source, bpm: result.bpm_estimate, confidence: result.beat_confidence, retention: result.retention, plan: result.plan}, null, 2);
     $("beatCount").textContent = (result.source?.clip_count || 0) + " CLIPS · " +
       result.beat_markers.length + " BEATS" + (result.bpm_estimate ? " · ~" + result.bpm_estimate + " BPM" : "");
+    if ($("dropInfo")) {
+      const d1 = result.drop_time == null ? "none" : result.drop_time + "s";
+      const d2 = result.drop2_time == null ? "none" : result.drop2_time + "s";
+      $("dropInfo").textContent = "Detected drop: " + d1 + " · drop2: " + d2 +
+        (result.onsets && result.onsets.length ? " · " + result.onsets.length + " onsets" : "");
+    }
     if (latestPlan) {
       const retention = result.retention || {};
       setStatus("Timeline ready · " + (result.style || "auto style") +

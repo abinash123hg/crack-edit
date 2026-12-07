@@ -6,7 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Sequence
 
-from . import composite, depth_fx, particles, text_fx, time_ops, trap_edit, vfx, watermark_pro
+from . import composite, depth_fx, particles, text_fx, time_ops, trap_edit, transitions, vfx, watermark_pro
 from .media import MediaError, probe, require_binary, run
 from ..hardware_profile import detect_profile
 
@@ -1436,6 +1436,12 @@ def render_video(
 
     title = plan.get("title") or studio.get("title") or None
     duration = float(plan.get("duration") or sum(float(s.get("duration") or 0) for s in segments) or 8.0)
+    intro_meta = plan.get("intro") or {}
+    try:
+        intro_seconds = float(intro_meta.get("seconds") or 0.0) if plan.get("logo_intro") else 0.0
+    except (TypeError, ValueError):
+        intro_seconds = 0.0
+    intro_seconds = max(0.0, min(intro_seconds, duration))
 
     # Build per-segment filter then xfade chain
     filter_parts: list[str] = []
@@ -1501,12 +1507,35 @@ def render_video(
 
         _creator_overlays(chain, seg_effects | effects, dur, title)
 
+        # logo_intro: the opening 1.4s is black with a logo reveal and no
+        # watermark; the mark only appears once the intro has finished.
+        if i == 0 and intro_seconds > 0:
+            chain.append(
+                f"drawbox=x=0:y=0:w=iw:h=ih:color=black@1:t=fill:"
+                f"enable='lt(t,{intro_seconds:.3f})'"
+            )
+            intro_brand = str(studio.get("watermark_brand") or "").strip()[:40] or "GHXZ"
+            reveal_start = max(0.0, intro_seconds - 0.4)
+            chain.append(
+                _draw(
+                    intro_brand.upper(),
+                    64,
+                    "white@0.95",
+                    x="(w-text_w)/2",
+                    y="(h-text_h)/2",
+                    extra=(
+                        f":alpha='min(1,max(0,(t-{reveal_start:.3f})/0.4))'"
+                        f":enable='between(t,{reveal_start:.3f},{intro_seconds:.3f})'"
+                    ),
+                )
+            )
+        wm_enable = f":enable='gte(t,{intro_seconds:.3f})'" if (i == 0 and intro_seconds > 0) else ""
         # Studio watermark
         brand = str(studio.get("watermark_brand") or "").strip()[:40]
         if brand:
             watermark_style = str(studio.get("watermark_style") or "subtle").lower()
             if watermark_style in ("bold", "chroma_red_green"):
-                chain.append(_draw(brand.upper(), 26, "white@0.92", x="w*0.06", y="h*0.92"))
+                chain.append(_draw(brand.upper(), 26, "white@0.92", x="w*0.06", y="h*0.92", extra=wm_enable))
             elif watermark_style == "neon":
                 chain.append(
                     _draw(
@@ -1515,11 +1544,25 @@ def render_video(
                         "0xC8FF55@0.95",
                         x="w*0.06",
                         y="h*0.92",
-                        extra=":shadowcolor=0xC8FF55@0.4:shadowx=0:shadowy=0",
+                        extra=":shadowcolor=0xC8FF55@0.4:shadowx=0:shadowy=0" + wm_enable,
                     )
                 )
             else:
-                chain.append(_draw(brand, 18, "white@0.55", x="w*0.06", y="h*0.93"))
+                chain.append(_draw(brand, 18, "white@0.55", x="w*0.06", y="h*0.93", extra=wm_enable))
+
+        # Velocity transition assigned by the planner (one per cut, never the
+        # same twice in a row).  Rendered inline on this segment so the
+        # exported filtergraph contains the real transition filters.
+        transition_name = str(seg.get("transition") or "").lower()
+        if i > 0 and transition_name in transitions.VELOCITY_TRANSITIONS:
+            try:
+                chain.append(
+                    transitions.velocity_chain(
+                        transition_name, width=width, height=height, fps=fps
+                    )
+                )
+            except Exception:
+                pass
 
         label = f"v{i}"
         # Per-clip reverse is timing-neutral, so it can run inside the segment
@@ -1610,7 +1653,11 @@ def render_video(
             for i in range(1, len(segment_durations))
         )
         hard_cut = str(plan.get("transition") or "").lower() == "cut"
-        if hard_cut or short_cut or len(labels) > 12:
+        inline_velocity = any(
+            str(seg.get("transition") or "").lower() in transitions.VELOCITY_TRANSITIONS
+            for seg in segments
+        )
+        if hard_cut or short_cut or inline_velocity or len(labels) > 12:
             # Dense beat edits are hard-cut concatenations: exact timeline
             # length, no drift, and no sub-frame crossfade collapse.
             joined = "".join(f"[{label}]" for label in labels)
@@ -1871,6 +1918,11 @@ def render_video(
             "error": master.get("error"),
         },
         "pipeline": "single" if single_applied else "staged",
+        # The actual filtergraph used, so callers/tests can prove which
+        # transitions and stages ran on the export.
+        "filtergraph": (
+            single["graph"] if (single_applied and single is not None) else filter_complex
+        ),
     }
 
 

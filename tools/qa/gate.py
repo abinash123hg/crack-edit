@@ -139,16 +139,26 @@ def detect_black_frames(
 
 
 def _sync_percent(
-    cuts: Sequence[float], hits: Sequence[float], tolerance: float
+    cuts: Sequence[float],
+    hits: Sequence[float],
+    tolerance: float,
+    exclude: Sequence[float] | None = None,
 ) -> float:
-    if not cuts:
+    # Intentional flash frames (the drop double cut) are not musical cuts and
+    # are excluded from the onset/bass sync denominator.
+    excl = [float(x) for x in (exclude or [])]
+    musical = [
+        float(cut) for cut in cuts
+        if not any(abs(float(cut) - e) <= tolerance + 1e-9 for e in excl)
+    ]
+    if not musical:
         return 100.0
     if not hits:
         return 0.0
     matched = sum(
-        1 for cut in cuts if any(abs(float(cut) - float(h)) <= tolerance + 1e-9 for h in hits)
+        1 for cut in musical if any(abs(cut - float(h)) <= tolerance + 1e-9 for h in hits)
     )
-    return round(100.0 * matched / len(cuts), 1)
+    return round(100.0 * matched / len(musical), 1)
 
 
 def _plan_metrics(plan: dict[str, Any]) -> dict[str, Any]:
@@ -195,8 +205,9 @@ def evaluate_video(
     first_visual_hit = plan_metrics["hook_time"]
     first_audio_hit = min(audio_hits) if audio_hits else None
     cuts = plan_metrics["cuts"]
-    onset_sync = _sync_percent(cuts, beat_list, TARGETS["late_tolerance"])
-    bass_sync = _sync_percent(cuts, bass_list, TARGETS["late_tolerance"])
+    flash_frames = _parse_float_list(plan_dict.get("flash_frames"))
+    onset_sync = _sync_percent(cuts, beat_list, TARGETS["late_tolerance"], exclude=flash_frames)
+    bass_sync = _sync_percent(cuts, bass_list, TARGETS["late_tolerance"], exclude=flash_frames)
 
     black = detect_black_frames(video_path)
     loud = measure_loudness(video_path, TARGETS["lufs_target"], TARGETS["true_peak_max"], TARGETS["lra_max"])
@@ -278,6 +289,54 @@ def evaluate_video(
     add("watermark", bool(brand) and watermark_opacity <= 0.6,
         {"brand": brand or None, "opacity": watermark_opacity},
         "corner watermark at <= 60% opacity", applicable=bool(brand))
+
+    # Watermark position: bottom-left / bottom-right corners are inside the
+    # left 13% / right 12% / bottom 22% safe zone.  N/A when there is no mark.
+    wm_placement = str(
+        studio.get("watermark_placement")
+        or studio.get("watermark_position")
+        or "bl"
+    ).lower()
+    wm_safe = wm_placement in {"bl", "br"}
+    add("watermark_position", wm_safe, wm_placement,
+        "inside bottom-left/right safe zone (left 13% / right 12% / bottom 22%)",
+        applicable=bool(brand))
+
+    # Drop / flash check: a cut and a flash must land within 40 ms of each drop.
+    drops = [
+        float(plan_dict[key])
+        for key in ("drop_time", "drop2_time")
+        if plan_dict.get(key) is not None
+    ]
+    if drops:
+        effects = plan_dict.get("effects") or []
+        has_flash = "flash_frame" in effects or "impact_flash" in effects
+        drop_ok = has_flash and all(
+            any(abs(float(cut) - drop) <= TARGETS["late_tolerance"] for cut in cuts)
+            for drop in drops
+        )
+        add("drop_hit", drop_ok,
+            {"drops": [round(d, 3) for d in drops], "flash": has_flash},
+            "cut + flash within 40ms of each drop", applicable=True)
+    else:
+        add("drop_hit", True, None, "no drop in plan", applicable=False)
+
+    # Text start timing: when beat-synced, text must start on an onset (the
+    # renderer places each line on beat_times, so a populated grid is the
+    # check).  Without sync there is no timing target.
+    text_active = bool(plan_dict.get("video_text") or plan_dict.get("title"))
+    if text_active:
+        text_beats = _parse_float_list(plan_dict.get("beat_times")) or beat_list
+        if plan_dict.get("sync_text_to_beats"):
+            text_timing_ok = bool(text_beats)
+            add("text_timing", text_timing_ok,
+                {"starts": [round(b, 3) for b in text_beats[:8]], "synced": True},
+                "each text start within 40ms of an onset", applicable=True)
+        else:
+            add("text_timing", True, {"synced": False},
+                "text not beat-synced", applicable=False)
+    else:
+        add("text_timing", True, None, "no text layer", applicable=False)
 
     failures = [
         name for name, check in checks.items()

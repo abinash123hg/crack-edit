@@ -1,0 +1,398 @@
+{
+  "version": 8,
+  "duration": 6.0,
+  "prompt": "velocity edit drop beat sync speed ramp impact flash",
+  "beat_count": 28,
+  "beat_cuts": [
+    0.9,
+    1.196,
+    1.2,
+    1.5,
+    1.799,
+    1.8,
+    2.1,
+    2.4,
+    2.403,
+    2.7,
+    3.0,
+    3.007,
+    3.3,
+    3.6,
+    3.611,
+    3.9,
+    4.2,
+    4.214,
+    4.5,
+    4.795,
+    4.8,
+    5.1,
+    5.398,
+    5.4
+  ],
+  "beat_grid": {
+    "bpm": 150,
+    "phase": 0.06769642857142832,
+    "step": 0.3997,
+    "beats": [
+      0.068,
+      0.467,
+      0.867,
+      1.267,
+      1.666,
+      2.066,
+      2.466,
+      2.866,
+      3.265,
+      3.665,
+      4.065,
+      4.464,
+      4.864,
+      5.264,
+      5.663
+    ],
+    "downbeats": [
+      0.068,
+      1.666,
+      3.265,
+      4.864
+    ],
+    "bars": 4,
+    "confidence": 0.47,
+    "variation": 0.012,
+    "source": "detected",
+    "duration": 6.0
+  },
+  "grid_bpm": 150,
+  "bass_hits": [
+    0.0,
+    0.268,
+    0.568,
+    0.868,
+    1.168,
+    1.468,
+    1.768,
+    2.068,
+    2.368,
+    2.668,
+    2.968,
+    3.268,
+    3.568,
+    3.868,
+    4.051,
+    4.235,
+    4.468,
+    4.768,
+    5.068,
+    5.368,
+    5.668
+  ],
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 0.9
+    },
+    {
+      "start": 0.9,
+      "end": 1.196,
+      "transition": "liquid_smear"
+    },
+    {
+      "start": 1.196,
+      "end": 1.5,
+      "transition": "spin_90"
+    },
+    {
+      "start": 1.5,
+      "end": 1.799,
+      "transition": "flash_frame"
+    },
+    {
+      "start": 1.799,
+      "end": 2.1,
+      "transition": "liquid_smear"
+    },
+    {
+      "start": 2.1,
+      "end": 2.4,
+      "transition": "spin_90"
+    },
+    {
+      "start": 2.4,
+      "end": 2.7,
+      "transition": "flash_frame"
+    },
+    {
+      "start": 2.7,
+      "end": 3.0,
+      "transition": "liquid_smear"
+    },
+    {
+      "start": 3.0,
+      "end": 3.3,
+      "transition": "spin_90"
+    },
+    {
+      "start": 3.3,
+      "end": 3.6,
+      "transition": "flash_frame"
+    },
+    {
+      "start": 3.6,
+      "end": 3.9,
+      "transition": "liquid_smear"
+    },
+    {
+      "start": 3.9,
+      "end": 4.0,
+      "transition": "spin_90"
+    },
+    {
+      "start": 4.0,
+      "end": 4.067,
+      "transition": "speed_streak"
+    },
+    {
+      "start": 4.067,
+      "end": 4.5,
+      "transition": "flash_frame"
+    },
+    {
+      "start": 4.5,
+      "end": 4.795,
+      "transition": "liquid_smear"
+    },
+    {
+      "start": 4.795,
+      "end": 5.1,
+      "transition": "spin_90"
+    },
+    {
+      "start": 5.1,
+      "end": 5.398,
+      "transition": "flash_frame"
+    },
+    {
+      "start": 5.398,
+      "end": 6.0,
+      "transition": "liquid_smear"
+    }
+  ],
+  "effects": [
+    "impact_flash",
+    "flash_frame",
+    "zoom_punch",
+    "shake"
+  ],
+  "title": "UNSTOPPABLE",
+  "profile": "energetic",
+  "style": "velocity_punch",
+  "niche": "velocity_punch",
+  "niche_params": {
+    "pacing_density": "dense",
+    "max_shot_seconds": 1.4,
+    "cutout_fx_mode": "neon_glow",
+    "velocity_curve_aggressiveness": 1.8,
+    "camera_impact_strength": 1.0,
+    "typography_style": "kinetic_bounce",
+    "sound_design_intensity": 1.5,
+    "safe_zone_preset": "standard",
+    "reframe": false,
+    "grade": "high-energy automotive/phonk",
+    "cutout_mode": "auto"
+  },
+  "transition": "cut",
+  "speed_ramp": {
+    "enabled": true,
+    "keyframes": [
+      {
+        "time": 0.0,
+        "speed": 1.0
+      },
+      {
+        "time": 0.28,
+        "speed": 1.0
+      },
+      {
+        "time": 0.42,
+        "speed": 2.8
+      },
+      {
+        "time": 0.58,
+        "speed": 0.4
+      },
+      {
+        "time": 0.74,
+        "speed": 1.0
+      },
+      {
+        "time": 1.0,
+        "speed": 1.0
+      }
+    ]
+  },
+  "hook_time": 0.9,
+  "first_cut": 0.9,
+  "longest_shot": 0.9,
+  "retention": {
+    "version": 1,
+    "style": "velocity_punch",
+    "duration": 6.0,
+    "shot_count": 18,
+    "cut_count": 17,
+    "cuts": [
+      0.9,
+      1.196,
+      1.5,
+      1.799,
+      2.1,
+      2.4,
+      2.7,
+      3.0,
+      3.3,
+      3.6,
+      3.9,
+      4.0,
+      4.067,
+      4.5,
+      4.795,
+      5.1,
+      5.398
+    ],
+    "bass_hits": [
+      0.0,
+      0.268,
+      0.568,
+      0.868,
+      1.168,
+      1.468,
+      1.768,
+      2.068,
+      2.368,
+      2.668,
+      2.968,
+      3.268,
+      3.568,
+      3.868,
+      4.051,
+      4.235,
+      4.468,
+      4.768,
+      5.068,
+      5.368,
+      5.668
+    ],
+    "hook_time": 0.9,
+    "first_cut": 0.9,
+    "longest_shot": 0.9,
+    "cut_to_bass_sync_pct": 100.0,
+    "cut_to_onset_sync_pct": 58.8,
+    "targets": {
+      "hook_time_max": 1.0,
+      "first_cut_max": 1.5,
+      "longest_shot_max": 2.5,
+      "cut_to_bass_min_pct": 70.0,
+      "cut_to_onset_min_pct": 85.0
+    },
+    "passed": true,
+    "checks": {
+      "hook_within_1s": true,
+      "first_cut_within_1_5s": true,
+      "no_shot_over_2_5s": true,
+      "cuts_on_bass": true
+    }
+  },
+  "drop_time": 4.0,
+  "drop2_time": null,
+  "sync_text_to_beats": true,
+  "beat_times": [
+    0.3,
+    0.6,
+    0.615,
+    0.9,
+    1.196,
+    1.2,
+    1.5,
+    1.799,
+    1.8,
+    2.1,
+    2.4,
+    2.403,
+    2.7,
+    3.0,
+    3.007,
+    3.3,
+    3.6,
+    3.611,
+    3.9,
+    4.2,
+    4.214,
+    4.5,
+    4.795,
+    4.8,
+    5.1,
+    5.398,
+    5.4,
+    5.7
+  ],
+  "logo_intro": false,
+  "intro": null,
+  "flash_frames": [
+    4.067
+  ],
+  "fps": 30.0,
+  "notes": [
+    "Beat markers are estimates from audio energy.",
+    "Only one camera/zoom style is applied.",
+    "Green/blue key is basic colour removal, not AI cutout.",
+    "Retention targets: hook <=1s, first cut <=1.5s, no shot >2.5s.",
+    "v0.9.4 \u2014 niche presets, retention enforcement, QA gate.",
+    "Drop-aware cuts: when drop_time is set and \"drop\" in prompt,",
+    "  pre-drop keeps at most 2 long holds + slow push-in, no hard cuts",
+    "  post-drop cuts every onset on the grid (~0.27s stride)"
+  ],
+  "retention_plan_path": "C:\\Users\\VICTUS\\.config\\freebuff-desktop\\local-projects\\0d7c0628-23f3-40cc-84d0-273d122ffea5\\tmp\\d633b9c0-ebb\\retention_plan.json",
+  "quality": "480p",
+  "shot_selection": {
+    "enabled": false,
+    "style": null,
+    "total": null,
+    "shots": []
+  },
+  "studio": {
+    "watermark_brand": "EMERALD PULSE",
+    "watermark_style": "chroma_red_green",
+    "watermark_opacity": 0.6,
+    "camera_mode": "pulse_in_out",
+    "cutout_mode": "auto",
+    "punch_intensity": 1.0,
+    "safe_zone_preset": "standard",
+    "reframe": false,
+    "behind_text": "UNSTOPPABLE",
+    "enable_text_behind": false
+  },
+  "safe_zone_preset": "standard",
+  "reframe": false,
+  "cutout_mode": "auto",
+  "text_placement": "top_header",
+  "video_text": "OWN THE MOMENT",
+  "text_template": "kinetic_viral_pop",
+  "enable_bezier_ramp": false,
+  "speed_ramp_easing": "smoothstep",
+  "cc": {
+    "preset": "teal_and_orange_pro",
+    "intensity": 1.0,
+    "enhancers": {
+      "denoise_smooth": 0.0,
+      "deband_clean": 1.0,
+      "4k_clarity_enhance": 0.6,
+      "highlight_halation": 0.4,
+      "film_grain": 0.0,
+      "cinematic_vignette": 0.3
+    },
+    "explicit_preset": false,
+    "auto_enhancers": [
+      "deband_clean"
+    ]
+  },
+  "fx": {}
+}

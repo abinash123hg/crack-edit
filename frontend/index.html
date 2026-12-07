@@ -188,6 +188,24 @@
       </div>
       <div class="studio-toggles">
         <label><input id="syncTextToBeats" type="checkbox" checked> Sync Text Reveals to Audio Beats</label>
+        <label><input id="logoIntro" type="checkbox"> Logo intro (1.4s black + reveal)</label>
+      </div>
+
+      <div class="studio-grid" style="margin-top:12px">
+        <label class="studio-field">
+          <span>Drop time override (seconds, blank = auto-detect)</span>
+          <input id="dropTime" type="number" min="0" step="0.01" placeholder="e.g. 8.0">
+        </label>
+        <label class="studio-field">
+          <span>Velocity transition style</span>
+          <select id="velocityTransitions">
+            <option value="auto">Auto (one per cut, never repeated)</option>
+            <option value="speed_streak">Speed streak on drops</option>
+            <option value="liquid_smear">Liquid smear</option>
+            <option value="spin_90">Spin 90</option>
+            <option value="flash_frame">Flash frame</option>
+          </select>
+        </label>
       </div>
 
       <div class="section-head" style="margin-top:26px"><div><span class="num">FX</span><h2>VFX, Depth & Particles</h2></div><span class="hint">CPU FILTER GRAPHS</span></div>
@@ -304,6 +322,7 @@
     </section>
     <section class="panel results">
       <div class="section-head"><div><span class="num">05</span><h2>Generated edit</h2></div><span id="beatCount" class="hint">WAITING FOR CLIPS</span></div>
+      <p id="dropInfo" class="hint">Detected drop / drop2 will appear after analysis.</p>
       <pre id="plan">Your clip order, beat estimate and edit settings will appear here.</pre>
       <a id="download" class="download hidden" href="#">Download MP4 export ↗</a>
     </section>

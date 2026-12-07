@@ -216,18 +216,18 @@ def logo_shine(params: Mapping[str, Any] | None = None) -> str:
 
 def vertical_corner_lock(params: Mapping[str, Any] | None = None) -> str:
     """Vertical brand watermark: text rotated 90 degrees, bottom-left, 60% opacity."""
+    from .filter_utils import FilterError, coerce_params, graph, segment
     p = coerce_params(params)
     in_label = str(p.get("in_label") or "0:v").strip("[]")
     out_label = str(p.get("out_label") or "vout").strip("[]")
     logo_label = str(p.get("logo_label") or "1:v").strip("[]")
     opacity = clamp(p.get("opacity", 0.60), 0.0, 1.0, "opacity")
-    margin = clamp(p.get("margin", 0), 0.0, 400.0, "margin")
-    if margin <= 0:
-        x_expr = "w*0.13"
-        y_expr = "h-h*0.22-h"
-    else:
-        x_expr = f"{margin:.0f}"
-        y_expr = f"H-h-{margin:.0f}"
+    # Safe zone: left >= 13%, bottom >= 22% (measured from frame edges).
+    # Overlay expressions reference main_w/main_h (frame) and overlay_w/overlay_h (clip).
+    # x = left safe-zone: 13% of frame width.
+    # y = above bottom 22%: frame height minus overlay height minus 22% of frame height.
+    x_expr = "main_w*0.13"
+    y_expr = "main_h - overlay_h - main_h*0.22"
     chain = ["format=rgba", "transpose=1", f"colorchannelmixer=aa={opacity:.2f}"]
     logo_width = int(clamp(p.get("logo_width", 0), 0, 1080, "logo_width"))
     if logo_width:

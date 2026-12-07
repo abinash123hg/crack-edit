@@ -16,6 +16,8 @@ MAX_SHOT_SECONDS = 2.5
 HOOK_DEADLINE = 1.0
 FIRST_CUT_DEADLINE = 1.5
 MIN_SHOT_SECONDS = 0.18
+# logo_intro: 0-1.4s black + logo_reveal, first cut pushed after it.
+INTRO_SECONDS = 1.4
 MAX_SEGMENTS = 48
 BASS_SYNC_TOLERANCE = 0.08
 
@@ -308,6 +310,15 @@ def resolve_cc_preset(prompt: str | None = None, style: str | None = None, niche
     return preset_id, enhancer_defaults
 
 
+def _snap_to_grid(value: float, grid: Sequence[float], tol: float = 0.15) -> float:
+    """Snap a value onto the nearest grid point within ``tol`` (else unchanged)."""
+    points = [float(g) for g in (grid or [])]
+    if not points:
+        return value
+    nearest = min(points, key=lambda g: abs(g - value))
+    return round(nearest, 3) if abs(nearest - value) <= tol else value
+
+
 def _dedupe_sorted(values: Sequence[float]) -> list[float]:
     out: list[float] = []
     for value in sorted(float(v) for v in values):
@@ -464,13 +475,29 @@ def _split_long_shots(
     return result
 
 
-def _build_segments(points: Sequence[float], duration: float) -> list[dict[str, float]]:
+def _build_segments(points: Sequence[float], duration: float, drop_times: Sequence[float] | None = None, fps: float = 30.0) -> list[dict[str, float]]:
+    """Build edit segments from cut points, exempting double cuts at drops.
+
+    Double cuts at each drop (drop_time and drop_time + 2/fps) are kept even
+    if closer than MIN_SHOT_SECONDS, since they form a single flash effect.
+    """
     segments: list[dict[str, float]] = []
     cleaned: list[float] = [0.0]
+    min_gap = 2.0 / fps + 0.005  # gap between double-cut frames (with tolerance)
     for point in points:
         point = round(min(float(point), duration), 3)
-        if point - cleaned[-1] >= MIN_SHOT_SECONDS:
-            cleaned.append(point)
+        # Exempt double-cut pairs at drops from min shot-length check.
+        if drop_times:
+            exempt = False
+            for dt in drop_times:
+                if abs(point - dt) <= min_gap or (cleaned and 0 < abs(point - cleaned[-1]) <= min_gap and abs(cleaned[-1] - dt) <= min_gap):
+                    exempt = True
+                    break
+            if exempt or point - cleaned[-1] >= MIN_SHOT_SECONDS:
+                cleaned.append(point)
+        else:
+            if point - cleaned[-1] >= MIN_SHOT_SECONDS:
+                cleaned.append(point)
     if cleaned[-1] < duration:
         cleaned.append(round(duration, 3))
     for start, end in zip(cleaned, cleaned[1:]):
@@ -633,6 +660,48 @@ CREATOR_EFFECTS = {
 }
 
 
+
+
+def _assign_velocity_transitions(
+    segments: Sequence[dict[str, Any]],
+    *,
+    drop_times: Sequence[float],
+    fps: float,
+) -> None:
+    """Assign one velocity transition per cut, never the same twice in a row.
+
+    ``speed_streak`` is forced on drop cuts (and their 2-frame double cut);
+    the rest cycle through the remaining palette.  Mutates ``segments`` in
+    place by setting ``segments[i]["transition"]`` for i >= 1.
+    """
+    palette = [name for name in VELOCITY_TRANSITIONS if name != "speed_streak"]
+    drop_starts = {
+        round(float(d) + 2.0 / fps, 3) for d in drop_times
+    }
+    drop_first = {round(float(d), 3) for d in drop_times}
+    previous = None
+    cycle = 0
+    for index, seg in enumerate(segments):
+        if index == 0:
+            continue
+        start = round(float(seg.get("start") or 0.0), 3)
+        if start in drop_first:
+            # speed_streak on the drop cut itself.
+            choice = "speed_streak"
+        elif start in drop_starts:
+            # The 2-frame double cut pairs with a flash, not another streak.
+            choice = "flash_frame"
+        else:
+            # Advance the cycle until we get a name different from the last.
+            choice = palette[cycle % len(palette)]
+            if choice == previous:
+                cycle += 1
+                choice = palette[cycle % len(palette)]
+            cycle += 1
+        seg["transition"] = choice
+        previous = choice
+
+
 def build_plan(
     duration: float,
     prompt: str,
@@ -647,6 +716,7 @@ def build_plan(
     sync_text_to_beats: bool = False,
     beat_times: Sequence[float] | None = None,
     logo_intro: bool = False,
+    fps: float = 30.0,
 ) -> dict[str, Any]:
     """Build a validated-ready edit plan with retention enforcement."""
     duration = max(0.1, min(float(duration), 60.0))
@@ -703,7 +773,6 @@ def build_plan(
         pre_drop = [c for c in cut_grid_base if c < drop_time]
         post_drop_raw = [c for c in cut_grid_base if c >= drop_time]
         # 2-frame double cut at the drop.
-        fps = 30.0
         double_cuts = [round(drop_time, 3), round(drop_time + 2.0 / fps, 3)]
         post_stride = 1
         post_drop = post_drop_raw[::post_stride]
@@ -711,6 +780,11 @@ def build_plan(
         if len(pre_drop) >= 2 and (not pre_drop or pre_drop[-1] < drop_time - 0.3):
             hold1 = round(min(drop_time - 0.8, (pre_drop[-1] if pre_drop else drop_time * 0.5) * 0.66), 3)
             hold2 = round(min(drop_time - 0.3, (pre_drop[-1] if pre_drop else drop_time * 0.5) * 0.33), 3) if len(pre_drop) > 1 else None
+            # Snap the structural holds onto a real onset so the cut lands on
+            # the music (QA cut-to-onset) instead of an arbitrary fraction.
+            hold1 = _snap_to_grid(hold1, beats)
+            if hold2 is not None:
+                hold2 = _snap_to_grid(hold2, beats)
             if hold1 not in pre_drop_final and 0.0 < hold1 < drop_time:
                 pre_drop_final.append(hold1)
             if hold2 is not None and hold2 not in pre_drop_final and 0.0 < hold2 < drop_time:
@@ -826,7 +900,17 @@ def build_plan(
     points = _split_long_shots(
         cut_grid, duration, max_shot=max_shot, grid=grid_points or None
     )
-    segments = _build_segments(points, duration)
+    drop_times = [t for t in (drop_time, drop2_time) if t is not None]
+    # logo_intro holds the opening 1.4s (black + logo reveal); the first real
+    # cut is pushed after the intro so it is never sliced by the reveal.
+    if logo_intro and duration > INTRO_SECONDS + MIN_SHOT_SECONDS:
+        points = [0.0] + [p for p in points if p >= INTRO_SECONDS - 1e-6]
+    segments = _build_segments(points, duration, drop_times=drop_times, fps=fps)
+    # Velocity styles get one real transition per cut (never repeated back to
+    # back), with speed_streak on the drop double cut.
+    _assign_velocity_transitions(
+        segments, drop_times=drop_times, fps=fps
+    )
 
     if duration >= 0.8 and "impact_flash" not in effects:
         effects.append("impact_flash")
@@ -839,6 +923,25 @@ def build_plan(
     retention = build_retention_plan(
         segments, beats, bass_hits, duration, niche, grid=grid_points or None
     )
+    intro_meta = None
+    if logo_intro:
+        # Measure J.2 (hook) / J.3 (first cut) from the end of the intro so the
+        # black+logo opening does not count against the retention deadlines.
+        retention = dict(retention)
+        retention["first_cut"] = max(0.0, round(float(retention.get("first_cut", 0.0)) - INTRO_SECONDS, 3))
+        retention["hook_time"] = max(0.0, round(float(retention.get("hook_time", 0.0)) - INTRO_SECONDS, 3))
+        retention["passed"] = (
+            retention["hook_time"] <= HOOK_DEADLINE + 1e-6
+            and retention["first_cut"] <= FIRST_CUT_DEADLINE + 1e-6
+            and float(retention.get("longest_shot", 0.0)) <= MAX_SHOT_SECONDS + 1e-6
+        )
+        intro_meta = {
+            "seconds": INTRO_SECONDS,
+            "black_until": INTRO_SECONDS,
+            "logo_reveal": True,
+            "hide_watermark_until": INTRO_SECONDS,
+            "measured_from": INTRO_SECONDS,
+        }
 
     plan: dict[str, Any] = {
         "version": 8,
@@ -867,6 +970,15 @@ def build_plan(
         "sync_text_to_beats": bool(sync_text_to_beats),
         "beat_times": [round(float(v), 3) for v in (beat_times or beats or [])][:200],
         "logo_intro": bool(logo_intro),
+        "intro": intro_meta,
+        "flash_frames": sorted(
+            {
+                round(float(t) + 2.0 / fps, 3)
+                for t in (drop_time, drop2_time)
+                if t is not None
+            }
+        ),
+        "fps": fps,
         "notes": [
             "Beat markers are estimates from audio energy.",
             "Only one camera/zoom style is applied.",
@@ -886,7 +998,10 @@ def build_plan(
 
 ALLOWED_SEGMENT_TRANSITIONS = {
     "cut", "fade", "dissolve", "wipe", "slide", "iris", "tv_close", "glitch",
+    # Velocity-edit palette (rendered inline per segment, see transitions.py).
+    "liquid_smear", "spin_90", "speed_streak", "flash_frame",
 }
+VELOCITY_TRANSITIONS = ("liquid_smear", "spin_90", "speed_streak", "flash_frame")
 
 
 def _clean_segment_speed_ramp(value: Any, index: int) -> dict[str, Any]:

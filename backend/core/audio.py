@@ -131,38 +131,6 @@ def detect_drop(
         rms_factor=rms_factor, window_ms=window_ms,
     )
     return drops[0] if drops else None
-    """Detect the 'drop' in a clip: the largest sustained RMS jump.
-
-    Scans the audio RMS in 1s windows.  The 'drop' is the window whose RMS
-    is at least rms_factor times the median RMS of all preceding windows.
-    Returns the timestamp (seconds) of the window start, or None.
-    """
-    samples, sr = _decode_pcm_mono(path, sample_rate=sample_rate, max_seconds=duration)
-    duration = min(float(duration), len(samples) / sr) if samples else float(duration)
-    if duration < 1.0:
-        return None
-    win_size = max(1, int(sr * window_ms / 1000.0))
-    step = max(1, int(sr * rms_gap))
-    rms_vals: list[float] = []
-    for i in range(0, len(samples) - win_size, step):
-        chunk = samples[i : i + win_size]
-        rms_vals.append(_rms([x for x in chunk]))
-    if len(rms_vals) < 3:
-        return None
-    best_drop: float | None = None
-    best_strength = 0.0
-    for i in range(1, len(rms_vals)):
-        earlier = rms_vals[:i]
-        if not earlier:
-            continue
-        median_earlier = _rms(earlier)
-        if median_earlier > 0 and rms_vals[i] >= rms_factor * median_earlier:
-            strength = rms_vals[i] / median_earlier
-            if strength > best_strength:
-                best_strength = strength
-                t = (i * step + win_size / 2.0) / sr
-                best_drop = round(t, 3)
-    return best_drop
 
 
 def detect_onsets_energy_delta(

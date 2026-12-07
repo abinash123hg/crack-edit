@@ -53,6 +53,33 @@ strongest footage. `/api/analyze` and `/api/render` accept
 `smart_shot_selection=false` to keep the full clips, and the response exposes
 `shot_selection` (per-shot start/end/score) plus `source.shot_selection`.
 
+## Velocity edits: drops, transitions, logo intro, grade defaults (v0.9.6)
+
+- **Drop detection** — `/api/analyze` runs `detect_drops()` (up to two drops,
+  ≥3 s apart) plus an energy-delta onset grid, and returns `drop_time`,
+  `drop2_time` and `onsets`. A **drop time override** form field (`drop_time`)
+  wins for the first drop while onsets and `drop2_time` are still detected.
+- **Double cut** — the drop and the frame two frames later are kept as a
+  double-cut flash even though they are shorter than the normal minimum shot.
+- **Velocity transitions** — the planner assigns one transition per cut
+  (`liquid_smear`, `spin_90`, `speed_streak`, `flash_frame`), never the same
+  twice in a row, and forces `speed_streak` on the drop cut with a flash on the
+  paired frame. They render inline on each segment, so the exported filtergraph
+  contains the real FFmpeg filters. The **Velocity transition style** picker can
+  pin all cuts to one transition (`transition_style` form field).
+- **Logo intro** — enable **Logo intro** (`logo_intro`) to open on 1.4 s of
+  black plus a logo reveal; the first cut is pushed past the intro, the
+  watermark is held back until it ends, and the hook/first-cut timings are
+  measured from the end of the intro.
+- **Velocity grade defaults** — for velocity/game styles the colour grade
+  defaults to `teal_and_orange_pro` (`valorant_neon` / `cyber_tokyo_night` for
+  game footage) with 4K clarity 0.6, halation 0.4 and vignette 0.3, unless you
+  set them yourself. Exports stay 1080×1920, 30 fps, CRF 19.
+- **QA gate** — `tools/qa/gate.py` additionally checks a flash/hit within 40 ms
+  of each drop, cut-to-onset ≥85 %, cut-to-bass ≥70 %, watermark opacity (0.60)
+  and safe-zone position, and beat-synced text timing. It always writes
+  `qa_report.json`; on a miss `/api/render` adjusts the plan and re-renders once.
+
 ## Implemented foundation (v0.8+)
 
 | Area | Status |
@@ -95,12 +122,12 @@ helpers use `[1:v]`). Because the labels are parameters, graphs chain together.
 | Module | Functions |
 | --- | --- |
 | `time_ops.py` | `time_reverse`, `freeze_frame`, `ping_pong`, `hold_keyframe`, `time_stretch`, `pixel_motion` |
-| `transitions.py` | `whip_pan`, `jump_cut`, `flash_frame`, `j_cut`, `l_cut`, `zoom_punch`, `shake`, `radial_wipe` |
+| `transitions.py` | `whip_pan`, `jump_cut`, `flash_frame`, `j_cut`, `l_cut`, `zoom_punch`, `shake`, `radial_wipe`, `liquid_smear`, `spin_90`, `speed_streak`, `velocity_chain` |
 | `trap_edit.py` | `trap_edit` (hard slow on the beat, instant snap back) |
 | `vfx.py` | `glow`, `motion_blur`, `freeze_mb`, `echo_trail`, `ripple`, `turbulent_displace`, `venetian_blinds`, `lens_flare`, `grain`, `scanlines`, `chromatic_aberration`, `vignette`, `split_screen`, `drop_shadow`, `find_edges` |
 | `depth_fx.py` | `parallax_25d`, `dolly_zoom`, `rack_focus`, `depth_of_field`, `warp_stabilize` |
 | `text_fx.py` | `kinetic_text`, `scramble_text`, `text_on_circle`, `lower_third`, `caption_sync`, `per_char_reveal` |
-| `watermark_pro.py` | `corner_lock`, `sliding_watermark`, `pulsing_watermark`, `logo_reveal`, `logo_shine`, `brand_logo_png` |
+| `watermark_pro.py` | `corner_lock`, `vertical_corner_lock`, `sliding_watermark`, `pulsing_watermark`, `logo_reveal`, `logo_shine`, `brand_logo_png` |
 | `composite.py` | `chroma_key`, `luma_key`, `luma_matte`, `track_matte`, `blend_mode`, `adjustment_layer`, `content_aware_fill` (delogo or OpenCV inpaint), `mask_feather`, `mask_expansion`, `build_inpaint_patch`, `expand_mask_png` |
 | `particles.py` | `rain`, `snow`, `sparks`, `dust_motes`, `confetti` (Pillow PNG sequences) |
 
