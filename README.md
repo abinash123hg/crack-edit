@@ -80,6 +80,46 @@ call uses `-an`, and the render maps only the supplied music. `long_video_mode`
 single-source behaviour. The response exposes `shot_selection.long_video` and,
 per shot, start/end/score.
 
+## Reference-edit memory (v0.9.7)
+
+`reference/memory.py` measures the references the owner sends before a job, so
+pacing comes from data instead of a guess:
+
+~~~bash
+python -m reference.memory --dir "C:/Users/me/Downloads/refs" --write   # measure + store
+python -m reference.memory                                             # read the stored memory
+~~~
+
+For each file it probes the container (duration, resolution, fps, audio), finds
+every visual cut with ffmpeg's scene detector (`select=gt(scene,0.25)` +
+`metadata=print`, so the scene score is kept), derives shot lengths, the gap
+median and how regular that gap is, then runs `audio.analyze_beats` and
+`audio.select_cut_points` to score cut-to-beat, cut-to-kick and strong-beat
+coverage. Measurements land in `reference/references.json` next to the module;
+`summarise()` folds them into a target style and `to_edit_settings()` turns that
+into CRACK EDIT settings (`style`, `pacing_density`, `max_shot_seconds`,
+`quality`, `reframe`, `cc_preset`, text style/animation).
+
+What the six stored references show (16–25 s, 30 fps, three 9:16 and three
+16:9):
+
+| Ref | Cuts | Cuts/s | Median shot | First cut | Notes |
+|---|---|---|---|---|---|
+| spiderman_dialogue | 17 | 0.68 | 1.23 s | 0.93 s | dialogue scene |
+| cap_hero_dialogue | 16 | 0.65 | 0.83 s | 1.90 s | dialogue scene |
+| i_will_find_you | 17 | 0.99 | 0.40 s | 0.03 s | trailer-style, 1 flash |
+| ref04 | 19 | 1.06 | 0.42 s | 3.93 s | music-driven |
+| ref05 | 16 | 0.86 | 0.80 s | 2.93 s | music-driven |
+| ironman_armor | 23 | 1.43 | 0.52 s | 0.57 s | gaming capture |
+
+The music-driven refs cut ~1.1 times per second with sub-second shots, which is
+about 1.5x denser than the planner's default nine cut points at 1.667 s (the
+12-clip media cap is the closest match). Cut-to-strong-beat coverage on the
+references is low (~0.11) because their audio is speech and game SFX, not a
+phonk grid, so a beat-locked render should beat those numbers rather than
+match them. Honest limits: scene detection misses some speed ramps and can
+split a flash into two cuts, and beat sync remains an energy estimate.
+
 ## Velocity edits: drops, transitions, logo intro, grade defaults (v0.9.6)
 
 - **Drop detection** — `/api/analyze` runs `detect_drops()` (up to two drops,
