@@ -1,7 +1,7 @@
 {
   "name": "crack-edit",
   "version": "0.9.8",
-  "description": "Local CPU-based short-form video editing with a Pillow title engine (11 premium styles, 11 per-glyph animations), a layer stack with blend modes and track mattes, optical-flow speed ramps, full shutter blur, 50 CC presets, an Enhance Suite, 54 native After Effects text presets, beat-aware cuts, a long-video auto-splitter that turns one 2-3 minute upload into 8-9 strong 1.5-2.5 s clips placed on the strongest beats, audio finishing, vertical MP4 export and an automated QA gate. One full-quality tier: every render gets every effect.",
+  "description": "Local CPU-first short-form video editor using FastAPI and FFmpeg. Includes beat-aware cuts, smart shot selection, long-video auto-splitting, speed ramps, creator effects, premium animated titles, audio finishing, vertical MP4 export, and render QA.",
   "author": {
     "name": "Abinash Swain"
   },
