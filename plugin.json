@@ -1,6 +1,6 @@
 {
   "name": "crack-edit",
-  "version": "0.9.7",
+  "version": "0.9.8",
   "description": "Local CPU-based short-form video editing with niche presets, beat-aware cuts, a long-video auto-splitter that turns one 2-3 minute upload into 8-9 strong 1.5-2.5 s clips placed on the strongest beats, cutout modes, smooth speed ramps, creator camera FX, audio finishing, vertical MP4 export and an automated QA gate.",
   "author": {
     "name": "Abinash Swain"

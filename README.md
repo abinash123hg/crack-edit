@@ -80,7 +80,7 @@ call uses `-an`, and the render maps only the supplied music. `long_video_mode`
 single-source behaviour. The response exposes `shot_selection.long_video` and,
 per shot, start/end/score.
 
-## Reference-edit memory (v0.9.7)
+## Reference-edit memory (v0.9.8)
 
 `reference/memory.py` measures the references the owner sends before a job, so
 pacing comes from data instead of a guess:
@@ -98,7 +98,19 @@ median and how regular that gap is, then runs `audio.analyze_beats` and
 coverage. Measurements land in `reference/references.json` next to the module;
 `summarise()` folds them into a target style and `to_edit_settings()` turns that
 into CRACK EDIT settings (`style`, `pacing_density`, `max_shot_seconds`,
-`quality`, `reframe`, `cc_preset`, text style/animation).
+`quality`, `reframe`, `cc_preset`, `text_style`, `text_animation`,
+`caption_style`, `watermark_brand`, `watermark_style`, `watermark_position`,
+`grade`, `caption_hold_seconds`).
+
+On-screen text/CC/watermark/text-motion/colour are read from the extracted
+frames (Whisper transcripts carry audio only) and stored per reference plus an
+aggregated `style` target. The owner's transcripts live in
+`reference/transcripts/` (ref01/ref02/ref03). Refresh the style memory without
+re-analysing audio:
+
+~~~bash
+python -m reference.memory --restyle --write
+~~~
 
 What the six stored references show (16–25 s, 30 fps, three 9:16 and three
 16:9):

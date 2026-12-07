@@ -153,5 +153,56 @@ class AnalyzeReferenceTests(unittest.TestCase):
         self.assertEqual(profile["dialogue_driven"], False)
 
 
+class TranscriptTests(unittest.TestCase):
+    def test_transcripts_stored_and_loadable(self):
+        for ref_id in ("ref01_spiderman_dialogue", "ref02_cap_hero_dialogue",
+                       "ref03_i_will_find_you"):
+            payload = memory.load_transcript(ref_id)
+            self.assertIsNotNone(payload, ref_id)
+            self.assertIn("segments", payload)
+
+    def test_dialogue_stats_counts(self):
+        payload = memory.load_transcript("ref02_cap_hero_dialogue")
+        stats = memory.dialogue_stats(payload)
+        self.assertEqual(stats["segments"], 5)
+        self.assertEqual(stats["words"], 23)
+        self.assertGreater(stats["words_per_second"], 0)
+        self.assertGreater(stats["median_segment_seconds"], 0)
+
+    def test_dialogue_stats_empty(self):
+        self.assertEqual(memory.dialogue_stats(None), None)
+        empty = memory.dialogue_stats({"segments": []})
+        self.assertEqual(empty["segments"], 0)
+
+
+class StyleTests(unittest.TestCase):
+    def test_style_vote_majority(self):
+        profiles = [
+            _profile(id="a", style={"watermark_text": "GNMS EDITZ",
+                                    "text_style": "impact"}),
+            _profile(id="b", style={"watermark_text": "GNMS EDITZ",
+                                    "text_style": "impact"}),
+            _profile(id="c", style={"watermark_text": "X",
+                                    "text_style": "gold_luxe"}),
+        ]
+        target = memory.style_target(profiles)
+        self.assertEqual(target["watermark_text"], "GNMS EDITZ")
+        self.assertEqual(target["text_style"], "impact")
+
+    def test_edit_settings_watermark_brand(self):
+        profiles = [_profile(id="a", style={"watermark_text": "GNMS EDITZ"})]
+        summary = memory.summarise(profiles)
+        settings = memory.to_edit_settings(summary)
+        self.assertEqual(settings["watermark_brand"], "GNMS EDITZ")
+
+    def test_stored_refs_have_style(self):
+        stored = memory.load_references()
+        refs = stored.get("references", [])
+        self.assertGreater(len(refs), 0)
+        for ref in refs:
+            self.assertIn("style", ref)
+            self.assertIsNotNone(ref["style"])
+
+
 if __name__ == "__main__":
     unittest.main()

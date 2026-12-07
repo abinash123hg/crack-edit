@@ -133,3 +133,16 @@ reframed to 9:16 with the subject centred via `reframe_to_portrait`.
   93.8% onset/bass sync.
 - Sample artifacts: `docs/velocity_sample/sample_render.mp4`,
   `docs/velocity_sample/qa_report.json`, `docs/velocity_sample/plan.json`.
+
+## Reference-edit style memory (v0.9.8)
+
+- `reference/memory.py` now stores per-reference on-screen style (CC text,
+  watermark text/style/position/opacity, text style/motion, colour grade,
+  aspect, caption hold) read from extracted frames, plus dialogue timing from
+  the supplied transcripts (`reference/transcripts/`).
+- Added `load_transcript`, `dialogue_stats`, `STYLES`, `style_target`,
+  `--restyle` (refresh style/dialogue without re-analysing audio).
+- `summarise` now includes a `style` target (majority vote); `to_edit_settings`
+  now emits `caption_style`, `watermark_brand`, `watermark_style`,
+  `watermark_position`, `grade`, `caption_hold_seconds`.
+- Tests: 16 passing in `tests/test_reference_memory.py`.

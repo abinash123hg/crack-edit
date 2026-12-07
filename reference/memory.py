@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections import Counter
 import re
 import subprocess
 import sys
@@ -49,6 +50,68 @@ from backend.core.audio import analyze_beats, select_cut_points  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REFERENCES_JSON = HERE / "references.json"
+TRANSCRIPTS_DIR = HERE / "transcripts"
+
+# Map of reference id -> transcript file name (JSON, Whisper-style or word-timed).
+TRANSCRIPTS: dict[str, str] = {
+    "ref01_spiderman_dialogue": "ref01_spiderman_dialogue.json",
+    "ref02_cap_hero_dialogue": "ref02_cap_hero_dialogue.json",
+    "ref03_i_will_find_you": "ref03_i_will_find_you.json",
+}
+
+
+def load_transcript(ref_id: str) -> dict[str, Any] | None:
+    """Load a stored transcript JSON for a reference (or None if absent)."""
+    name = TRANSCRIPTS.get(ref_id, ref_id if ref_id.endswith(".json") else ref_id + ".json")
+    path = TRANSCRIPTS_DIR / name
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def dialogue_stats(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Summarise a transcript: segments, words, median segment length, wps."""
+    if not payload or not isinstance(payload, dict):
+        return None
+    segments = payload.get("segments") or []
+    if not isinstance(segments, list) or not segments:
+        return {"segments": 0, "words": 0, "median_segment_seconds": 0.0,
+                "words_per_second": 0.0}
+    word_count = 0
+    durations: list[float] = []
+    for seg in segments:
+        if not isinstance(seg, dict):
+            continue
+        words = seg.get("words")
+        if isinstance(words, list) and words:
+            word_count += len(words)
+        else:
+            text = str(seg.get("text") or "").strip()
+            word_count += len(text.split()) if text else 0
+        try:
+            dur = float(seg.get("end", 0.0)) - float(seg.get("start", 0.0))
+        except (TypeError, ValueError):
+            dur = 0.0
+        if dur > 0:
+            durations.append(dur)
+    total = 0.0
+    try:
+        total = float(segments[-1].get("end", 0.0)) - float(segments[0].get("start", 0.0))
+    except (TypeError, ValueError, AttributeError):
+        total = 0.0
+    if total <= 0:
+        total = sum(durations)
+    median = _median(durations, 0.0) if durations else 0.0
+    wps = round(word_count / total, 3) if total > 0 else 0.0
+    return {
+        "segments": len(segments),
+        "words": word_count,
+        "median_segment_seconds": round(median, 3),
+        "words_per_second": wps,
+    }
 
 # Detection tuning.  These are the values the measurements below were taken
 # with; change them only if a reference set needs it and record that.
@@ -100,6 +163,129 @@ REFERENCES: list[dict[str, Any]] = [
 ]
 
 _REF_BY_FILE = {entry["file"]: entry for entry in REFERENCES}
+
+
+# ---------------------------------------------------------------------------
+# Hand-read on-screen style (from the owner's frame strips + transcripts)
+# ---------------------------------------------------------------------------
+# Whisper-style transcripts only carry audio; CC text, watermark, text motion,
+# colour and aspect were read from the extracted frames.  Keys here are the
+# reference ids.  ``None`` means "not present in that reference".
+STYLES: dict[str, dict[str, Any]] = {
+    "ref01_spiderman_dialogue": {
+        "has_caption": False,
+        "text_style": None,
+        "text_motion": None,
+        "cc_preset": "teal_and_orange_pro",
+        "watermark_text": "GNMS EDITZ",
+        "watermark_style": "vertical_corner_lock",
+        "watermark_position": "vertical_left",
+        "watermark_opacity": 0.60,
+        "grade": "teal_warm_crushed",
+        "aspect": "9:16",
+        "caption_hold_seconds": None,
+    },
+    "ref02_cap_hero_dialogue": {
+        "has_caption": True,
+        "text_style": "impact",
+        "text_motion": "slam",
+        "cc_preset": "teal_and_orange_pro",
+        "watermark_text": "GNMS EDITZ",
+        "watermark_style": "vertical_corner_lock",
+        "watermark_position": "vertical_left",
+        "watermark_opacity": 0.60,
+        "grade": "amber_teal_grain",
+        "aspect": "9:16",
+        "caption_hold_seconds": 1.2,
+    },
+    "ref03_i_will_find_you": {
+        "has_caption": False,
+        "text_style": None,
+        "text_motion": None,
+        "cc_preset": "midnight_teal",
+        "watermark_text": None,
+        "watermark_style": None,
+        "watermark_position": None,
+        "watermark_opacity": None,
+        "grade": "cool_teal",
+        "aspect": "16:9",
+        "caption_hold_seconds": None,
+    },
+    "ref04": {
+        "has_caption": False,
+        "text_style": None,
+        "text_motion": None,
+        "cc_preset": "void_contrast",
+        "watermark_text": "GHXZ",
+        "watermark_style": "corner_lock",
+        "watermark_position": "corner_br",
+        "watermark_opacity": 0.85,
+        "grade": "high_contrast_blue_amber",
+        "aspect": "9:16",
+        "caption_hold_seconds": None,
+    },
+    "ref05": {
+        "has_caption": True,
+        "text_style": "impact",
+        "text_motion": "slam",
+        "cc_preset": "midnight_teal",
+        "watermark_text": None,
+        "watermark_style": None,
+        "watermark_position": None,
+        "watermark_opacity": None,
+        "grade": "cool_blue_warm_bloom",
+        "aspect": "16:9",
+        "caption_hold_seconds": 0.8,
+    },
+    "ref06_ironman_armor": {
+        "has_caption": True,
+        "text_style": "gold_luxe",
+        "text_motion": "pop",
+        "cc_preset": "void_contrast",
+        "watermark_text": "G",
+        "watermark_style": "corner_lock",
+        "watermark_position": "corner_br",
+        "watermark_opacity": 0.85,
+        "grade": "high_contrast_red_blue",
+        "aspect": "16:9",
+        "caption_hold_seconds": 1.5,
+    },
+}
+
+
+def style_target(profiles: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """Fold per-reference styles into one target style (majority vote)."""
+    if not profiles:
+        return {}
+    styles = [p.get("style") for p in profiles if isinstance(p.get("style"), dict)]
+    captioned = [s for s in styles if s.get("has_caption")]
+    caption_share = round(len(captioned) / len(profiles), 2) if profiles else 0.0
+
+    def majority(key: str) -> Any:
+        counter = Counter(
+            s.get(key) for s in styles if s.get(key) is not None
+        )
+        if not counter:
+            return None
+        return counter.most_common(1)[0][0]
+
+    opacities = [s.get("watermark_opacity") for s in styles
+                 if s.get("watermark_opacity") is not None]
+    holds = [s.get("caption_hold_seconds") for s in styles
+             if s.get("caption_hold_seconds") is not None]
+    return {
+        "caption_share": caption_share,
+        "text_style": majority("text_style"),
+        "text_motion": majority("text_motion"),
+        "cc_preset": majority("cc_preset"),
+        "watermark_text": majority("watermark_text"),
+        "watermark_style": majority("watermark_style"),
+        "watermark_position": majority("watermark_position"),
+        "watermark_opacity": (round(_median(opacities, 0.6), 2) if opacities else None),
+        "grade": majority("grade"),
+        "aspect": majority("aspect"),
+        "caption_hold_seconds": (round(_median(holds, 1.5), 2) if holds else None),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -318,6 +504,10 @@ def analyze_reference(
     # A reference with a supplied transcript is a dialogue scene: its cuts
     # follow speech turns, not a music grid, so it must not set the pacing.
     profile["dialogue_driven"] = bool(profile.get("transcript"))
+    # Visual style is read from extracted frames (not audio); transcript adds
+    # dialogue timing.  Neither requires re-analysing the audio.
+    profile["style"] = STYLES.get(profile.get("id"))
+    profile["dialogue"] = dialogue_stats(load_transcript(profile.get("id")))
 
     if with_beats and facts["has_audio"]:
         beats = analyze_beats(path, duration)
@@ -428,6 +618,7 @@ def summarise(profiles: Sequence[dict[str, Any]]) -> dict[str, Any]:
         "strong_beat_sync_mean": round(sum(strong_syncs) / len(strong_syncs), 3),
         "portrait_share": round(portrait / len(profiles), 2),
         "resolutions": sorted({f'{p["width"]}x{p["height"]}' for p in profiles}),
+        "style": style_target(profiles),
     }
 
 
@@ -445,6 +636,16 @@ def to_edit_settings(summary: dict[str, Any]) -> dict[str, Any]:
         style, pacing = "docu_storytelling", "moderate"
     else:
         style, pacing = "cinematic_luxury", "moderate_sparse"
+    style_target = summary.get("style") or {}
+    resolved_text_style = style_target.get("text_style") or (
+        "impact" if cps >= 0.75 else "editorial"
+    )
+    resolved_text_motion = style_target.get("text_motion") or (
+        "slam" if cps >= 0.75 else "fade_up"
+    )
+    resolved_cc = style_target.get("cc_preset") or (
+        "obsidian_phonk" if cps >= 0.75 else "teal_and_orange_pro"
+    )
     return {
         "style": style,
         "pacing_density": pacing,
@@ -456,10 +657,18 @@ def to_edit_settings(summary: dict[str, Any]) -> dict[str, Any]:
         "beat_tolerance_ms": int(BEAT_TOLERANCE * 1000),
         "quality": "1080p30",
         "reframe": bool(summary.get("portrait_share", 1.0) >= 0.5),
-        "aspect": "9:16" if summary.get("portrait_share", 1.0) >= 0.5 else "source",
-        "cc_preset": "obsidian_phonk" if cps >= 0.75 else "teal_and_orange_pro",
-        "text_style": "impact" if cps >= 0.75 else "editorial",
-        "text_animation": "slam" if cps >= 0.75 else "fade_up",
+        "aspect": style_target.get("aspect") or (
+            "9:16" if summary.get("portrait_share", 1.0) >= 0.5 else "source"
+        ),
+        "cc_preset": resolved_cc,
+        "text_style": resolved_text_style,
+        "text_animation": resolved_text_motion,
+        "caption_style": resolved_text_style,
+        "watermark_brand": style_target.get("watermark_text") or "GNMS EDITZ",
+        "watermark_style": style_target.get("watermark_style") or "vertical_corner_lock",
+        "watermark_position": style_target.get("watermark_position") or "vertical_left",
+        "grade": style_target.get("grade"),
+        "caption_hold_seconds": style_target.get("caption_hold_seconds") or 1.5,
     }
 
 
@@ -528,8 +737,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--dir", default=None, help="folder of reference videos")
     parser.add_argument("--write", action="store_true", help="rewrite reference/references.json")
     parser.add_argument("--no-beats", action="store_true", help="skip audio analysis")
+    parser.add_argument("--restyle", action="store_true",
+                        help="reload stored profiles and refresh only style/dialogue (no audio)")
     parser.add_argument("--threshold", type=float, default=SCENE_THRESHOLD)
     args = parser.parse_args(argv)
+
+    if args.restyle:
+        stored = load_references()
+        profiles = list(stored.get("references") or [])
+        if not profiles:
+            print("no stored references to restyle", file=sys.stderr)
+            return 1
+        for profile in profiles:
+            profile["style"] = STYLES.get(profile.get("id"))
+            profile["dialogue"] = dialogue_stats(load_transcript(profile.get("id")))
+        for profile in profiles:
+            _print_profile(profile)
+            print()
+        summary = summarise(profiles)
+        print("SUMMARY")
+        print(json.dumps(summary, indent=2))
+        print("EDIT SETTINGS")
+        print(json.dumps(to_edit_settings(summary), indent=2))
+        if args.write:
+            print(f"written: {write_references(profiles)}")
+        return 0
 
     paths = [Path(p) for p in args.path]
     if args.dir:

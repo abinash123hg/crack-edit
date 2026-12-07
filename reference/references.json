@@ -37,7 +37,20 @@
       "1276x718",
       "1920x1080",
       "720x1280"
-    ]
+    ],
+    "style": {
+      "caption_share": 0.5,
+      "text_style": "impact",
+      "text_motion": "slam",
+      "cc_preset": "teal_and_orange_pro",
+      "watermark_text": "GNMS EDITZ",
+      "watermark_style": "vertical_corner_lock",
+      "watermark_position": "vertical_left",
+      "watermark_opacity": 0.72,
+      "grade": "teal_warm_crushed",
+      "aspect": "9:16",
+      "caption_hold_seconds": 1.2
+    }
   },
   "edit_settings": {
     "style": "velocity_punch",
@@ -51,9 +64,15 @@
     "quality": "1080p30",
     "reframe": true,
     "aspect": "9:16",
-    "cc_preset": "obsidian_phonk",
+    "cc_preset": "teal_and_orange_pro",
     "text_style": "impact",
-    "text_animation": "slam"
+    "text_animation": "slam",
+    "caption_style": "impact",
+    "watermark_brand": "GNMS EDITZ",
+    "watermark_style": "vertical_corner_lock",
+    "watermark_position": "vertical_left",
+    "grade": "teal_warm_crushed",
+    "caption_hold_seconds": 1.2
   },
   "notes": [
     "Measured from the owner's six reference edits with ffmpeg scene detection.",
@@ -162,7 +181,26 @@
         12.172,
         13.658,
         15.165
-      ]
+      ],
+      "style": {
+        "has_caption": false,
+        "text_style": null,
+        "text_motion": null,
+        "cc_preset": "teal_and_orange_pro",
+        "watermark_text": "GNMS EDITZ",
+        "watermark_style": "vertical_corner_lock",
+        "watermark_position": "vertical_left",
+        "watermark_opacity": 0.6,
+        "grade": "teal_warm_crushed",
+        "aspect": "9:16",
+        "caption_hold_seconds": null
+      },
+      "dialogue": {
+        "segments": 3,
+        "words": 12,
+        "median_segment_seconds": 0.98,
+        "words_per_second": 1.117
+      }
     },
     {
       "id": "ref02_cap_hero_dialogue",
@@ -261,7 +299,26 @@
         11.969,
         13.374,
         14.921
-      ]
+      ],
+      "style": {
+        "has_caption": true,
+        "text_style": "impact",
+        "text_motion": "slam",
+        "cc_preset": "teal_and_orange_pro",
+        "watermark_text": "GNMS EDITZ",
+        "watermark_style": "vertical_corner_lock",
+        "watermark_position": "vertical_left",
+        "watermark_opacity": 0.6,
+        "grade": "amber_teal_grain",
+        "aspect": "9:16",
+        "caption_hold_seconds": 1.2
+      },
+      "dialogue": {
+        "segments": 5,
+        "words": 23,
+        "median_segment_seconds": 1.8,
+        "words_per_second": 2.5
+      }
     },
     {
       "id": "ref03_i_will_find_you",
@@ -362,7 +419,26 @@
         12.199,
         13.711,
         15.19
-      ]
+      ],
+      "style": {
+        "has_caption": false,
+        "text_style": null,
+        "text_motion": null,
+        "cc_preset": "midnight_teal",
+        "watermark_text": null,
+        "watermark_style": null,
+        "watermark_position": null,
+        "watermark_opacity": null,
+        "grade": "cool_teal",
+        "aspect": "16:9",
+        "caption_hold_seconds": null
+      },
+      "dialogue": {
+        "segments": 13,
+        "words": 20,
+        "median_segment_seconds": 1.0,
+        "words_per_second": 1.176
+      }
     },
     {
       "id": "ref04",
@@ -469,7 +545,21 @@
         12.097,
         13.586,
         15.098
-      ]
+      ],
+      "style": {
+        "has_caption": false,
+        "text_style": null,
+        "text_motion": null,
+        "cc_preset": "void_contrast",
+        "watermark_text": "GHXZ",
+        "watermark_style": "corner_lock",
+        "watermark_position": "corner_br",
+        "watermark_opacity": 0.85,
+        "grade": "high_contrast_blue_amber",
+        "aspect": "9:16",
+        "caption_hold_seconds": null
+      },
+      "dialogue": null
     },
     {
       "id": "ref05",
@@ -568,7 +658,21 @@
         11.528,
         13.476,
         15.288
-      ]
+      ],
+      "style": {
+        "has_caption": true,
+        "text_style": "impact",
+        "text_motion": "slam",
+        "cc_preset": "midnight_teal",
+        "watermark_text": null,
+        "watermark_style": null,
+        "watermark_position": null,
+        "watermark_opacity": null,
+        "grade": "cool_blue_warm_bloom",
+        "aspect": "16:9",
+        "caption_hold_seconds": 0.8
+      },
+      "dialogue": null
     },
     {
       "id": "ref06_ironman_armor",
@@ -683,7 +787,21 @@
         11.438,
         13.264,
         15.004
-      ]
+      ],
+      "style": {
+        "has_caption": true,
+        "text_style": "gold_luxe",
+        "text_motion": "pop",
+        "cc_preset": "void_contrast",
+        "watermark_text": "G",
+        "watermark_style": "corner_lock",
+        "watermark_position": "corner_br",
+        "watermark_opacity": 0.85,
+        "grade": "high_contrast_red_blue",
+        "aspect": "16:9",
+        "caption_hold_seconds": 1.5
+      },
+      "dialogue": null
     }
   ]
 }
