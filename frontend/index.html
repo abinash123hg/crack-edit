@@ -326,6 +326,21 @@
       <pre id="plan">Your clip order, beat estimate and edit settings will appear here.</pre>
       <a id="download" class="download hidden" href="#">Download MP4 export ↗</a>
     </section>
+
+    <details class="panel settings-panel">
+      <summary><span class="settings-title">Settings</span><span class="settings-subtitle">Storage &amp; cleanup</span></summary>
+      <div class="section-head settings-head">
+        <div><span class="num">LOCAL</span><h2>Generated storage</h2></div>
+        <button id="refreshStorage" class="secondary" type="button">Refresh</button>
+      </div>
+      <p id="storageSummary" class="storage-summary">Checking CRACK EDIT workspace…</p>
+      <div class="storage-actions">
+        <button id="deleteCurrentEdit" class="secondary" type="button" disabled>Delete current edit + its cache</button>
+        <button id="cleanupAllStorage" class="secondary" type="button">Clear all generated files</button>
+      </div>
+      <p id="storageStatus" class="status" aria-live="polite">Only CRACK EDIT-managed job folders are included.</p>
+      <p class="storage-note">This removes generated MP4s, uploaded working copies, joined clips, proxies and intermediate files stored inside the app's local <code>tmp</code> workspace. Your original files outside CRACK EDIT are not touched.</p>
+    </details>
     <footer>CRACK EDIT · PRIVATE · CPU + FFMPEG · STUDIO VIRAL + 3D TYPE <span>v0.9.4</span></footer>
   </main>
   <script src="/static/app.js"></script>
