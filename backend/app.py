@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import sys
@@ -10,6 +11,8 @@ from pathlib import Path
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
+
+from .progress import ProgressMiddleware, report, router as progress_router
 
 from .core.audio import (
     analyze_beats,
@@ -87,6 +90,8 @@ app = FastAPI(
     description="Local CPU-only multi-clip short video editor with studio viral FX & 3D typography.",
 )
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
+app.include_router(progress_router)
+app.add_middleware(ProgressMiddleware)
 
 
 def _looks_like_job(folder: Path) -> bool:
@@ -721,6 +726,7 @@ async def _analyze_inputs(
     audio_path = None
     if audio and audio.filename:
         audio_path = await save_upload(audio, folder, "audio")
+    report("Upload received", 8, "Saving uploads")
     beats_info = {"beats": [], "bass_hits": [], "bpm": None, "confidence": 0.0, "lead_ms": -35.0}
     drop_time = None
     drop2_time = None
@@ -732,6 +738,7 @@ async def _analyze_inputs(
             music_duration = float(probe(audio_path).get("duration") or MAX_COMBINED_SECONDS)
         except Exception:
             music_duration = float(MAX_COMBINED_SECONDS)
+        report("Beat analysis", 15, "Detecting BPM, drops and onsets")
         try:
             beats_info = analyze_beats(audio_path, music_duration)
         except Exception:
@@ -777,6 +784,7 @@ async def _analyze_inputs(
             )
         except Exception:
             music_cut_points = []
+        report("Beat analysis", 30, f"BPM {beats_info.get('bpm')} · drop {drop_time}")
         beats_info["drop_time"] = drop_time
         beats_info["drop2_time"] = drop2_time
         beats_info["onsets"] = onsets
@@ -791,6 +799,7 @@ async def _analyze_inputs(
         if merged:
             beats_info["beats"] = merged
 
+    report("Shot selection", 35, "Selecting best shots per clip")
     source, duration, shot_selection = await build_source(
         video,
         clips,
@@ -801,6 +810,7 @@ async def _analyze_inputs(
         beat_interval=beat_interval,
         beat_cuts=music_cut_points,
     )
+    report("Shot selection", 45, "Shots selected")
     long_video = bool(shot_selection.get("long_video"))
     cut_points: list[float] | None = None
     if long_video:
@@ -813,6 +823,7 @@ async def _analyze_inputs(
         if drop2_time is not None and drop2_time >= duration - 0.1:
             drop2_time = None
 
+    report("Planning", 55, "Building edit plan and timeline")
     plan = build_plan(
         duration,
         prompt,
@@ -888,6 +899,7 @@ async def analyze(
     folder = WORK / job_id
     folder.mkdir(parents=True, exist_ok=True)
     try:
+        report("Upload received", 5, "Files received")
         (source, duration, clip_count, audio_path, beats_info, plan, studio,
          shot_selection) = await _analyze_inputs(
             video, clips, audio, folder, prompt, style, niche, preset,
@@ -912,13 +924,17 @@ async def analyze(
             denoise=enhance_denoise, deband=enhance_deband,
             grain=enhance_film_grain, vignette=enhance_vignette,
         )
+        report("Planning", 65, "Plan ready")
+        report("Done", 100, "Analysis complete", done=True)
         return _build_analysis_response(
             job_id, folder, source, duration, clip_count, audio_path,
             beats_info, plan, studio, shot_selection,
         )
     except MediaError as exc:
+        report("Failed", 0, str(exc), error=str(exc))
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
+        report("Failed", 0, str(exc), error=f"Analysis failed: {exc}")
         raise HTTPException(status_code=500, detail=f"Analysis failed: {exc}") from exc
 
 
@@ -976,6 +992,7 @@ async def render(
     folder = WORK / job_id if job_id else WORK / str(uuid.uuid4())[:12]
     folder.mkdir(parents=True, exist_ok=True)
     try:
+        report("Upload received", 2, "Preparing render")
         analysis = _read_analysis(folder) if job_id else None
         if analysis:
             source = Path(analysis["source"])
@@ -1042,9 +1059,10 @@ async def render(
                     target_w = int(profile["width"])
                     target_h = int(profile["height"])
                     target_fps = int(profile["fps"])
+                report("Joining clips", 15, "Reframing to portrait")
                 reframed = folder / "reframed.mp4"
-                reframe_result = reframe_to_portrait(
-                    source, reframed, target_w, target_h, target_fps
+                reframe_result = await asyncio.to_thread(
+                    reframe_to_portrait, source, reframed, target_w, target_h, target_fps
                 )
                 render_source = reframed
             except MediaError as exc:
@@ -1115,7 +1133,10 @@ async def render(
                 qa = {"status": "WARN", "passed": False, "failures": [str(exc)], "checks": {}}
             return res, mix, qa, qc_obj
 
-        result, audio_mix, qa_report, qc = _render_pass(edit_plan)
+        report("Effects & speed ramps", 30, "Applying effects, ramps, text")
+        report("Encoding", 40, "Rendering video with FFmpeg")
+        result, audio_mix, qa_report, qc = await asyncio.to_thread(_render_pass, edit_plan)
+        report("Audio mix", 75, "Mixing audio tracks")
         cutout_result = edit_plan.get("cutout")
 
         # QA gate: on a miss the planner adjusts (snap cuts to onsets, force a
@@ -1132,7 +1153,8 @@ async def render(
                 try:
                     adjusted = validate_edit_plan(adjusted, duration)
                     edit_plan = adjusted
-                    result, audio_mix, qa_report, qc = _render_pass(edit_plan)
+                    report("Encoding", 85, "Re-rendering after QA adjustment")
+                    result, audio_mix, qa_report, qc = await asyncio.to_thread(_render_pass, edit_plan)
                     cutout_result = edit_plan.get("cutout")
                     qa_adjustment = {"applied": True, "attempt": 1}
                     qa_report = dict(qa_report)
@@ -1140,7 +1162,9 @@ async def render(
                 except Exception as exc:  # noqa: BLE001
                     qa_adjustment = {"applied": False, "error": str(exc)[:200]}
 
+        report("Quality check", 92, "Running quality check & QA gate")
         info = probe(out)
+        report("Done", 100, "Export ready", done=True)
         response = {
             "job_id": folder.name,
             "plan": edit_plan,
@@ -1181,8 +1205,10 @@ async def render(
         })
         return response
     except MediaError as exc:
+        report("Failed", 0, str(exc), error=str(exc))
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
+        report("Failed", 0, str(exc), error=f"Render failed: {exc}")
         raise HTTPException(status_code=500, detail=f"Render failed: {exc}") from exc
 
 

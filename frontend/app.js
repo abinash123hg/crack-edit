@@ -417,6 +417,8 @@ $("render").addEventListener("click", async () => {
     updateDeleteButton();
     $("download").href = result.download_url;
     $("download").classList.remove("hidden");
+    const pdl = $("progressDownload");
+    if (pdl) { pdl.href = result.download_url; pdl.classList.remove("hidden"); }
     $("plan").textContent = JSON.stringify({source: result.source, performance: result.performance, speed_ramp: result.speed_ramp, audio_mix: result.audio_mix, quality_check: result.quality_check, qa_report: result.qa_report, studio: result.studio, text: result.text_template, plan: result.plan}, null, 2);
     const qc = result.quality_check?.status || "QC unavailable";
     const qa = result.qa_report?.status || "QA unavailable";
@@ -432,3 +434,115 @@ $("cleanupAllStorage")?.addEventListener("click", cleanupAllGeneratedFiles);
 $("refreshStorage")?.addEventListener("click", refreshStorage);
 refreshStorage();
 updateDeleteButton();
+
+// ---- LIVE PROGRESS (wrapped fetch + panel) ----
+const PROGRESS_STAGES = ["Upload received","Beat analysis","Shot selection","Planning","Joining clips","Effects & speed ramps","Optical flow","Motion blur","Text & titles","Encoding","Audio mix","Quality check","Done"];
+let progressES = null;
+let progressTimer = null;
+let progressStart = 0;
+
+function genProgressId() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return Date.now().toString(36) + Math.random().toString(36).slice(2);
+}
+function escHtml(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+
+function initProgressPanel() {
+  const ul = $("progressChecklist");
+  if (!ul) return;
+  ul.innerHTML = "";
+  PROGRESS_STAGES.forEach((s) => {
+    const li = document.createElement("li");
+    li.dataset.stage = s;
+    li.className = "pending";
+    li.innerHTML = '<span class="dot"></span><span>'+escHtml(s)+'</span>';
+    ul.appendChild(li);
+  });
+  const log = $("progressLog"); if (log) log.innerHTML = "";
+  const err = $("progressError"); if (err) { err.classList.add("hidden"); err.textContent = ""; }
+  const dl = $("progressDownload"); if (dl) dl.classList.add("hidden");
+  const bar = $("progressBar"); if (bar) bar.style.width = "0%";
+  const pct = $("progressPct"); if (pct) pct.textContent = "0%";
+  const stage = $("progressStage"); if (stage) stage.textContent = "Queued";
+  const panel = $("progressPanel"); if (panel) panel.classList.remove("hidden");
+  progressStart = Date.now();
+  if (progressTimer) clearInterval(progressTimer);
+  progressTimer = setInterval(() => {
+    const el = $("progressElapsed");
+    if (el) el.textContent = ((Date.now()-progressStart)/1000).toFixed(1)+"s";
+  }, 200);
+}
+
+function setStageStatus(stage, status) {
+  const ul = $("progressChecklist"); if (!ul) return;
+  const li = [...ul.querySelectorAll("li")].find((x) => x.dataset.stage === stage);
+  if (!li) return;
+  li.classList.remove("pending","running","done");
+  li.classList.add(status);
+}
+
+function handleProgressEvent(data) {
+  const stage = data.stage || "Working";
+  const pct = (typeof data.pct === "number") ? data.pct : 0;
+  const stageEl = $("progressStage"); if (stageEl) stageEl.textContent = stage;
+  const bar = $("progressBar"); if (bar) bar.style.width = pct+"%";
+  const pctEl = $("progressPct"); if (pctEl) pctEl.textContent = pct+"%";
+  const idx = PROGRESS_STAGES.indexOf(stage);
+  PROGRESS_STAGES.forEach((s,i) => { if (idx >= 0 && i < idx) setStageStatus(s,"done"); });
+  if (idx >= 0) {
+    if (data.done) setStageStatus(stage,"done"); else setStageStatus(stage,"running");
+  }
+  const log = $("progressLog");
+  if (log) {
+    const line = document.createElement("div");
+    line.className = "logline";
+    const ts = data.ts ? new Date(data.ts*1000).toLocaleTimeString() : new Date().toLocaleTimeString();
+    line.innerHTML = '<span class="ts">'+ts+'</span>'+escHtml(stage)+' '+escHtml(data.msg||"")+' ('+pct+'%)';
+    log.appendChild(line);
+    log.scrollTop = log.scrollHeight;
+  }
+  if (stage === "Failed" || data.error) {
+    const err = $("progressError");
+    if (err) { err.textContent = data.error || data.msg || "Failed"; err.classList.remove("hidden"); }
+  }
+  if (data.done) {
+    PROGRESS_STAGES.forEach((s) => setStageStatus(s,"done"));
+    if (progressES) { progressES.close(); progressES = null; }
+    if (progressTimer) { clearInterval(progressTimer); progressTimer = null; }
+  }
+}
+
+const _origFetch = window.fetch;
+window.fetch = function(input, init) {
+  let url = (typeof input === "string") ? input : (input && input.url) || "";
+  const method = ((init && init.method) || (input && input.method) || "GET").toUpperCase();
+  const isTarget = /\/api\/(analyze|render|edit)(\?|$)/.test(url);
+  if (isTarget && method === "POST") {
+    const id = genProgressId();
+    init = init || {};
+    init.headers = init.headers || {};
+    if (init.headers instanceof Headers) init.headers.set("X-Progress-Id", id);
+    else init.headers["X-Progress-Id"] = id;
+    initProgressPanel();
+    try {
+      progressES = new EventSource("/api/progress/" + encodeURIComponent(id) + "/stream");
+      progressES.onmessage = (e) => { try { handleProgressEvent(JSON.parse(e.data)); } catch (err) {} };
+    } catch (e) {}
+    const p = _origFetch(input, init);
+    p.finally(() => { setTimeout(() => { if (progressES) { progressES.close(); progressES = null; } }, 1500); });
+    return p;
+  }
+  return _origFetch(input, init);
+};
+
+document.addEventListener("DOMContentLoaded", () => {
+  const closeBtn = $("progressClose");
+  if (closeBtn) closeBtn.addEventListener("click", () => {
+    const panel = $("progressPanel"); if (panel) panel.classList.add("hidden");
+    if (progressES) { progressES.close(); progressES = null; }
+    if (progressTimer) { clearInterval(progressTimer); progressTimer = null; }
+  });
+});
+
+// show download link in progress panel when render finishes
+const _origRenderHandler = null;

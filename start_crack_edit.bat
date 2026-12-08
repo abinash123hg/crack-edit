@@ -44,15 +44,16 @@ call .venv\Scripts\activate.bat
 REM ---- 3. Install packages ----
 echo  Checking packages...
 python -m pip install --upgrade pip >nul 2>nul
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 if errorlevel 1 (
   echo  Package install failed.
   pause
   exit /b 1
 )
 
-REM ---- 4. Require full FFmpeg build (ffmpeg + ffprobe) ----
-where ffmpeg >nul 2>nul
+REM ---- 4. Make sure FFmpeg is on PATH (installed to C:\ffmpeg\bin) ----
+if exist "C:\ffmpeg\bin\ffmpeg.exe" set "PATH=C:\ffmpeg\bin;%PATH%"
+where ffmpeg >nul 2>nul
 if errorlevel 1 (
   echo FFmpeg is missing. Install a full FFmpeg build and add its bin folder to PATH.
   echo https://ffmpeg.org/download.html

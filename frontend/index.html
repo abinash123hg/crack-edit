@@ -343,6 +343,24 @@
     </details>
     <footer>CRACK EDIT · PRIVATE · CPU + FFMPEG · STUDIO VIRAL + 3D TYPE <span>v0.9.4</span></footer>
   </main>
+  <div id="progressPanel" class="progress-panel hidden">
+    <div class="progress-header">
+      <span class="progress-title">LIVE PROGRESS</span>
+      <button id="progressClose" class="progress-close" type="button" aria-label="Close">×</button>
+    </div>
+    <div class="progress-stage" id="progressStage">Queued</div>
+    <div class="progress-bar-wrap">
+      <div class="progress-bar" id="progressBar"></div>
+    </div>
+    <div class="progress-meta">
+      <span id="progressPct">0%</span>
+      <span id="progressElapsed">0.0s</span>
+    </div>
+    <ul class="progress-checklist" id="progressChecklist"></ul>
+    <div class="progress-log" id="progressLog"></div>
+    <div id="progressError" class="progress-error hidden"></div>
+    <a id="progressDownload" class="progress-download hidden" href="#">Download MP4 export ↗</a>
+  </div>
   <script src="/static/app.js"></script>
 </body>
 </html>
