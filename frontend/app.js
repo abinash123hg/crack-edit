@@ -9,19 +9,19 @@ $("clips").addEventListener("change", (event) => {
   $("clipsName").textContent = files.length
     ? files.length + " clip(s): " + files.map(file => file.name).join(", ")
     : "Choose multiple clips";
-  latestPlan = null; latestJobId = null;
+  invalidateCurrentJob();
 });
 $("audio").addEventListener("change", (event) => {
   $("audioName").textContent = event.target.files[0]?.name || "Choose your music";
-  latestPlan = null; latestJobId = null;
+  invalidateCurrentJob();
 });
 $("voiceover").addEventListener("change", (event) => {
   $("voiceoverName").textContent = event.target.files[0]?.name || "Choose voiceover";
 });
-$("prompt").addEventListener("input", () => { latestPlan = null; latestJobId = null; });
-$("perfMode").addEventListener("change", () => { latestPlan = null; latestJobId = null; });
+$("prompt").addEventListener("input", () => { invalidateCurrentJob(); });
+$("perfMode").addEventListener("change", () => { invalidateCurrentJob(); });
 document.querySelectorAll("[data-prompt]").forEach((button) =>
-  button.addEventListener("click", () => { $("prompt").value = button.dataset.prompt; latestPlan = null; latestJobId = null; })
+  button.addEventListener("click", () => { $("prompt").value = button.dataset.prompt; invalidateCurrentJob(); })
 );
 
 $("wmPreset").addEventListener("change", () => {
@@ -29,7 +29,7 @@ $("wmPreset").addEventListener("change", () => {
 });
 $("punchIntensity").addEventListener("input", () => {
   $("punchValue").textContent = Number($("punchIntensity").value).toFixed(1);
-  latestPlan = null; latestJobId = null;
+  invalidateCurrentJob();
 });
 [["fxGlowAmount", "fxGlowValue"], ["fxGrainAmount", "fxGrainValue"],
  ["fxCaAmount", "fxCaValue"], ["fxShakeAmount", "fxShakeValue"],
@@ -37,25 +37,25 @@ $("punchIntensity").addEventListener("input", () => {
   const el = $(input);
   if (el) el.addEventListener("input", () => {
     $(output).textContent = Number(el.value).toFixed(2);
-    latestPlan = null; latestJobId = null;
+    invalidateCurrentJob();
   });
 });
 document.querySelectorAll("#fxParticle, #fxTransition, #fxCorner, #fxTextStyle").forEach((el) =>
-  el.addEventListener("change", () => { latestPlan = null; latestJobId = null; })
+  el.addEventListener("change", () => { invalidateCurrentJob(); })
 );
 ["nichePreset", "cutoutMode", "safeZone", "quality", "hardwareAccel", "reframe", "proxyPreview", "smartShots"].forEach((id) => {
   const el = $(id);
-  if (el) el.addEventListener("change", () => { latestPlan = null; latestJobId = null; });
+  if (el) el.addEventListener("change", () => { invalidateCurrentJob(); });
 });
 
 // CC Preset + Enhance Suite UI
 ["ccPreset", "ccIntensity"].forEach((id) => {
   const el = $(id);
-  if (el) el.addEventListener("change", () => { latestPlan = null; latestJobId = null; });
+  if (el) el.addEventListener("change", () => { invalidateCurrentJob(); });
 });
 ["enhance4k", "enhanceHalation", "enhanceDenoise", "enhanceDeband", "enhanceGrain", "enhanceVignette"].forEach((id) => {
   const el = $(id);
-  if (el) el.addEventListener("change", () => { latestPlan = null; latestJobId = null; });
+  if (el) el.addEventListener("change", () => { invalidateCurrentJob(); });
 });
 
 // Sync intensity output value
@@ -152,6 +152,98 @@ if ($("ccPreset")) {
     .then((response) => response.json())
     .then((body) => { ccPresets = body.cc_presets || []; renderCcOptions(); })
     .catch(() => {});
+}
+
+
+function invalidateCurrentJob() {
+  latestPlan = null;
+  const staleJobId = latestJobId;
+  latestJobId = null;
+  if (staleJobId) {
+    fetch("/api/jobs/" + encodeURIComponent(staleJobId), { method: "DELETE" }).catch(() => {});
+  }
+  updateDeleteButton();
+}
+
+function updateDeleteButton() {
+  const button = $("deleteCurrentEdit");
+  if (button) button.disabled = !latestJobId;
+}
+
+async function apiJson(url, options = {}) {
+  const response = await fetch(url, options);
+  let body;
+  try { body = await response.json(); }
+  catch { throw new Error("Server returned an invalid response."); }
+  if (!response.ok) {
+    throw new Error(typeof body.detail === "string" ? body.detail : "Storage request failed.");
+  }
+  return body;
+}
+
+async function refreshStorage() {
+  const summary = $("storageSummary");
+  if (!summary) return;
+  try {
+    const info = await apiJson("/api/storage");
+    summary.textContent = info.job_count + " generated job(s) · " +
+      Number(info.megabytes_used || 0).toFixed(2) + " MB in the CRACK EDIT workspace";
+  } catch (error) {
+    summary.textContent = "Storage status unavailable: " + error.message;
+  }
+}
+
+async function deleteCurrentEdit() {
+  if (!latestJobId) return;
+  const button = $("deleteCurrentEdit");
+  const jobId = latestJobId;
+  button.disabled = true;
+  $("storageStatus").textContent = "Deleting the edit, uploaded copies and temporary render/cache files…";
+  $("storageStatus").className = "status";
+  try {
+    const result = await apiJson("/api/jobs/" + encodeURIComponent(jobId), { method: "DELETE" });
+    if (latestJobId === jobId) {
+      latestJobId = null;
+      latestPlan = null;
+      $("download").classList.add("hidden");
+      $("plan").textContent = "This generated edit and its working files have been deleted.";
+      updateDeleteButton();
+    }
+    $("storageStatus").textContent = "Deleted · " +
+      (result.bytes_freed / 1024 / 1024).toFixed(2) + " MB released from the app workspace.";
+    $("storageStatus").className = "status ok";
+    await refreshStorage();
+  } catch (error) {
+    $("storageStatus").textContent = error.message;
+    $("storageStatus").className = "status error";
+    updateDeleteButton();
+  }
+}
+
+async function cleanupAllGeneratedFiles() {
+  const button = $("cleanupAllStorage");
+  button.disabled = true;
+  $("storageStatus").textContent = "Cleaning generated edits and temporary files…";
+  $("storageStatus").className = "status";
+  try {
+    const result = await apiJson("/api/storage/cleanup", { method: "POST" });
+    latestJobId = null;
+    latestPlan = null;
+    $("download").classList.add("hidden");
+    $("plan").textContent = "Generated edits and their working files have been cleared.";
+    updateDeleteButton();
+    const released = (result.bytes_freed / 1024 / 1024).toFixed(2);
+    $("storageStatus").textContent = "Cleanup finished · " + result.deleted_jobs +
+      " job(s) removed · " + released + " MB released" +
+      (result.failed_jobs.length ? " · " + result.failed_jobs.length + " folder(s) could not be removed" : "");
+    $("storageStatus").className = result.failed_jobs.length ? "status error" : "status ok";
+    await refreshStorage();
+  } catch (error) {
+    $("storageStatus").textContent = error.message;
+    $("storageStatus").className = "status error";
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function fxPayload() {
@@ -321,6 +413,8 @@ $("render").addEventListener("click", async () => {
     if (latestPlan) data.append("plan", JSON.stringify(latestPlan));
     if (latestJobId) data.append("job_id", latestJobId);
     const result = await request("/api/render", data);
+    latestJobId = result.job_id || latestJobId;
+    updateDeleteButton();
     $("download").href = result.download_url;
     $("download").classList.remove("hidden");
     $("plan").textContent = JSON.stringify({source: result.source, performance: result.performance, speed_ramp: result.speed_ramp, audio_mix: result.audio_mix, quality_check: result.quality_check, qa_report: result.qa_report, studio: result.studio, text: result.text_template, plan: result.plan}, null, 2);
@@ -332,3 +426,9 @@ $("render").addEventListener("click", async () => {
   } catch (error) { setStatus(error.message, "error"); }
   finally { $("render").disabled = false; $("analyze").disabled = false; }
 });
+
+$("deleteCurrentEdit")?.addEventListener("click", deleteCurrentEdit);
+$("cleanupAllStorage")?.addEventListener("click", cleanupAllGeneratedFiles);
+$("refreshStorage")?.addEventListener("click", refreshStorage);
+refreshStorage();
+updateDeleteButton();
