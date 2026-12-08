@@ -1315,6 +1315,97 @@ async def edit(
         raise HTTPException(status_code=500, detail=f"Render failed: {exc}") from exc
 
 
+
+def _managed_job_folders():
+    """Yield only real job directories owned by this application's workspace."""
+    try:
+        for folder in WORK.iterdir():
+            if (
+                folder.is_dir()
+                and not folder.is_symlink()
+                and len(folder.name) == 12
+                and all(char in "0123456789abcdef" for char in folder.name)
+            ):
+                yield folder
+    except OSError:
+        return
+
+
+def _folder_size_bytes(folder: Path) -> int:
+    total = 0
+    for path in folder.rglob("*"):
+        try:
+            if path.is_file() and not path.is_symlink():
+                total += path.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def _get_managed_job_folder(job_id: str) -> Path:
+    # Job IDs are generated as the first 12 hexadecimal characters of a UUID.
+    # Never accept a caller-supplied filesystem path.
+    if len(job_id) != 12 or any(char not in "0123456789abcdef" for char in job_id):
+        raise HTTPException(status_code=404, detail="Generated edit not found.")
+    folder = WORK / job_id
+    if folder.is_symlink() or not folder.is_dir():
+        raise HTTPException(status_code=404, detail="Generated edit not found.")
+    try:
+        if folder.resolve(strict=True).parent != WORK.resolve(strict=True):
+            raise HTTPException(status_code=404, detail="Generated edit not found.")
+    except OSError as exc:
+        raise HTTPException(status_code=404, detail="Generated edit not found.") from exc
+    return folder
+
+
+@app.get("/api/storage")
+def storage_summary():
+    """Report disk use for CRACK EDIT's generated-job workspace only."""
+    folders = list(_managed_job_folders())
+    used = sum(_folder_size_bytes(folder) for folder in folders)
+    return {
+        "job_count": len(folders),
+        "bytes_used": used,
+        "megabytes_used": round(used / (1024 * 1024), 2),
+    }
+
+
+@app.delete("/api/jobs/{job_id}")
+def delete_job(job_id: str):
+    """Delete one generated edit and every input/intermediate file in its job folder."""
+    folder = _get_managed_job_folder(job_id)
+    bytes_freed = _folder_size_bytes(folder)
+    try:
+        shutil.rmtree(folder)
+    except OSError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="Could not remove every job file. Close any file using this edit and retry.",
+        ) from exc
+    return {"deleted": True, "job_id": job_id, "bytes_freed": bytes_freed}
+
+
+@app.post("/api/storage/cleanup")
+def cleanup_generated_storage():
+    """Remove all generated job folders without touching source code or user folders."""
+    deleted_jobs = 0
+    bytes_freed = 0
+    failed_jobs = []
+    for folder in list(_managed_job_folders()):
+        size = _folder_size_bytes(folder)
+        try:
+            shutil.rmtree(folder)
+            deleted_jobs += 1
+            bytes_freed += size
+        except OSError:
+            failed_jobs.append(folder.name)
+    return {
+        "deleted_jobs": deleted_jobs,
+        "bytes_freed": bytes_freed,
+        "failed_jobs": failed_jobs,
+    }
+
+
 @app.get("/api/download/{job_id}")
 def download(job_id: str):
     folder = WORK / job_id
