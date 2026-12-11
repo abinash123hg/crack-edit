@@ -1460,6 +1460,7 @@ def presets():
         "text_animations": [
             "pop", "slam", "tracking", "fade_up", "blur_in", "typewriter",
             "karaoke", "glitch", "wave", "flip", "burn",
+            "scatter_in", "stretch_slam", "wipe_reveal", "bend_snap", "reveal_lr",
         ],
         "text_engines": ["auto", "pillow", "drawtext"],
         "blend_modes": sorted(BLEND_MODES),

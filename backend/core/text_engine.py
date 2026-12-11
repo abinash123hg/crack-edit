@@ -136,6 +136,51 @@ STYLES: dict[str, dict[str, Any]] = {
         "shadow": ("#000000", 0.45, 12), "glow": None,
         "animation": "fade_up", "y": 0.5, "tracking": 0.0,
     },
+    # --- AE LIKE TEXT PACK (MD JONAYET), ported from Alight Motion XML ---
+    "ridge_red_3d": {
+        "label": "Ridge Red 3D (AE pack)",
+        # ridges2 grey->red noise fill + white edge glow + red drop shadow
+        "gradient": ("#FF5A5A", "#323232", "#FF1A1A", "#3A3A3A", "#8A0000"),
+        "stroke": "#FFFFFF", "stroke_width": 1,
+        "shadow": ("#FF0000", 0.44, 8), "glow": ("#FFFFFF", 0.6, 9),
+        "animation": "scatter_in", "y": 0.46, "tracking": 0.07,
+    },
+    "stark_thunder": {
+        "label": "Stark Thunder (AE pack)",
+        "gradient": ("#FF7070", "#323232", "#FF4444", "#2A2A2A", "#7A1010"),
+        "stroke": "#FFFFFF", "stroke_width": 1,
+        "shadow": ("#F4B446", 0.44, 10), "glow": ("#FFFFFF", 0.55, 10),
+        "animation": "bend_snap", "y": 0.46, "tracking": 0.04,
+    },
+    "ridge_amber": {
+        "label": "Ridge Amber (AE pack)",
+        "gradient": ("#FFFFFF", "#E8B060", "#FFFFFF", "#A96200"),
+        "stroke": "#1A0E00", "stroke_width": 1,
+        "shadow": ("#000000", 0.45, 6), "glow": ("#FFB347", 0.35, 8),
+        "animation": "wipe_reveal", "y": 0.47, "tracking": 0.16,
+    },
+    "ridge_ice": {
+        "label": "Ridge Ice (AE pack)",
+        "gradient": ("#FFFFFF", "#7FDFFF", "#FFFFFF", "#00C0FF"),
+        "stroke": "#001A26", "stroke_width": 1,
+        "shadow": ("#000000", 0.45, 6), "glow": ("#00C0FF", 0.4, 9),
+        "animation": "wipe_reveal", "y": 0.47, "tracking": 0.16,
+    },
+    "edge_blue_glow": {
+        "label": "Edge Blue Glow (AE pack)",
+        # white text, blue edge glow (spread 3), white soft shadow, orange deep glow
+        "gradient": ("#FFFFFF", "#FFFFFF", "#EAF4FF"),
+        "stroke": "#0088FF", "stroke_width": 2,
+        "shadow": ("#FFFFFF", 0.5, 8), "glow": ("#0088FF", 0.95, 20),
+        "animation": "reveal_lr", "y": 0.47, "tracking": 0.05,
+    },
+    "red_punch": {
+        "label": "Red Punch (AE pack)",
+        "gradient": ("#FF2A2A", "#FF0000", "#C40000"),
+        "stroke": "#000000", "stroke_width": 2,
+        "shadow": ("#000000", 0.6, 6), "glow": ("#FF0000", 0.45, 10),
+        "animation": "stretch_slam", "y": 0.46, "tracking": 0.0,
+    },
 }
 
 TEXT_STYLES = tuple(STYLES)
@@ -143,7 +188,12 @@ TEXT_STYLES = tuple(STYLES)
 _ANIMATIONS = {
     "pop", "slam", "tracking", "fade_up", "blur_in",
     "typewriter", "karaoke", "glitch", "wave", "flip", "burn",
+    # AE LIKE TEXT PACK animations
+    "scatter_in", "stretch_slam", "wipe_reveal", "bend_snap", "reveal_lr",
 }
+
+#: Animations whose glyph order is shuffled (Alight "randomOrder").
+_RANDOM_ORDER = {"scatter_in"}
 
 def list_text_styles() -> list[dict[str, str]]:
     """Public style catalogue for ``/api/presets``."""
@@ -421,6 +471,43 @@ def _animation_state(
         state["blur"] = _lerp(5.0, 0.0, eased)
     elif animation == "karaoke":
         state["alpha"] = _clamp01(p * 4.0)
+    elif animation == "scatter_in":
+        # texttransform offset (0,173) + angle 102 deg, random order, with the
+        # 3D-extrude tilt/scale 0.39 -> 1.14 -> 1.0 settle.
+        eased = _ease_out_back(min(1.0, p / 0.8), 1.2)
+        state["dy"] = _lerp(173.0, 0.0, _ease_out_cubic(p))
+        state["rotation"] = _lerp(1.79, 0.0, _ease_out_cubic(p))
+        state["sx"] = state["sy"] = max(0.01, _lerp(0.39, 1.0, eased))
+        state["alpha"] = _clamp01(p * 2.5)
+        state["blur"] = _lerp(4.0, 0.0, _ease_out_cubic(p))
+    elif animation == "stretch_slam":
+        # scale keys: (0.74,0.74) -> (1.25,0.74) -> (1.19,10.5) -> (0.17,9.2) -> settle
+        if p < 0.25:
+            k = p / 0.25
+            state["sx"], state["sy"] = _lerp(0.17, 1.25, k), _lerp(9.0, 0.74, k)
+        else:
+            k = _ease_out_back(min(1.0, (p - 0.25) / 0.75))
+            state["sx"], state["sy"] = _lerp(1.25, 1.0, k), _lerp(0.74, 1.0, k)
+        state["alpha"] = _clamp01(p * 6.0)
+    elif animation == "wipe_reveal":
+        # letterspacing 0.25 -> 0.02 while a hard wipe reveals left -> right
+        eased = _ease_out_expo(p)
+        centre = (count - 1) / 2.0
+        state["dx"] = (index - centre) * 22.0 * (1.0 - eased)
+        state["alpha"] = 1.0 if p > 0.02 else 0.0
+    elif animation == "bend_snap":
+        # bendwarp 180 -> 0 then a slow cubic-bezier push-in (1.99 -> 2.62 scale)
+        eased = _ease_out_expo(p)
+        state["rotation"] = _lerp(0.6 if index % 2 else -0.6, 0.0, eased)
+        state["sy"] = max(0.05, _lerp(0.2, 1.0, eased))
+        push = 1.0 + 0.12 * _clamp01(time / 3.0)
+        state["sx"] = push
+        state["sy"] *= push
+        state["alpha"] = _clamp01(p * 3.0)
+    elif animation == "reveal_lr":
+        # texttransform end 0.186 -> 1.0: soft left-to-right alpha reveal
+        state["alpha"] = _clamp01(p * 1.5)
+        state["dx"] = _lerp(-8.0, 0.0, _ease_out_cubic(p))
     return state
 
 
@@ -527,6 +614,11 @@ def render_text_frames(
             starts.append(min(duration - 0.06, beat_list[min(index, len(beat_list) - 1)]))
         else:
             starts.append(min(duration - 0.06, index * stagger))
+    if motion in _RANDOM_ORDER and not (sync_to_beats and beat_list):
+        import random as _random
+        order = list(range(total_glyphs))
+        _random.Random(13).shuffle(order)
+        starts = [min(duration - 0.06, order[i] * stagger) for i in range(total_glyphs)]
     if motion == "karaoke" and sync_to_beats and beat_list:
         starts = [
             min(duration - 0.06, beat_list[min(index, len(beat_list) - 1)])
