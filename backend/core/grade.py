@@ -13,6 +13,7 @@ in one place.  The Enhance Suite (denoise / deband / clarity / halation / grain
 """
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -237,6 +238,38 @@ def get_cc_preset(preset_id: str | None) -> dict[str, Any]:
 
 def is_cc_preset(preset_id: str | None) -> bool:
     return str(preset_id or "") in CC_PRESETS
+
+
+def _slug(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", value.strip().lower()).strip("_")
+
+
+def resolve_cc_name(value: str | None) -> str:
+    """Resolve an id or human CC name (``Vibrance Glow``) to a preset id.
+
+    Accepts the exact id, the display label, a slugged label, or the label
+    with/without the trailing ``CC``.  Returns ``""`` when nothing matches.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    lowered = text.lower()
+    slug = _slug(text)
+    if lowered in CC_PRESETS:
+        return lowered
+    if slug in CC_PRESETS:
+        return slug
+    for preset_id, preset in CC_PRESETS.items():
+        label = str(preset.get("label") or "")
+        label_slug = _slug(label)
+        candidates = {label.lower(), label_slug}
+        if label.lower().endswith(" cc"):
+            candidates.add(label.lower()[:-3].strip())
+        if slug.endswith(" cc"):
+            candidates.add(slug[:-3].strip())
+        if lowered in candidates or slug in candidates:
+            return preset_id
+    return ""
 
 
 def get_cc_preset_params(preset_id: str = DEFAULT_CC_PRESET) -> dict[str, Any]:
@@ -872,5 +905,6 @@ __all__ = [
     "list_cc_presets",
     "list_niche_looks",
     "normalize_cc_params",
+    "resolve_cc_name",
     "_clamp_intensity",
 ]

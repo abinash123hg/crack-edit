@@ -31,6 +31,7 @@ from backend.core.grade import (
     get_niche_look_params,
     list_cc_presets,
     list_niche_looks,
+    resolve_cc_name,
 )
 from backend.core.media import MediaError
 from backend.core.planner import (
@@ -376,6 +377,19 @@ class CCPresetPackTests(unittest.TestCase):
                 preset["enhancers"], CC_ENHANCE_DEFAULTS.get(preset["id"], [])
             )
             self.assertEqual(len(preset["sliders"]), 3)
+
+    def test_cc_names_resolve_from_ids_and_labels(self):
+        cases = {
+            "vibrance_glow": "vibrance_glow",
+            "Vibrance Glow": "vibrance_glow",
+            "Vibrance Glow CC": "vibrance_glow",
+            "Haze Contrast": "haze_contrast",
+            "Dark Film Vignette CC": "dark_film_vignette",
+            "Warm Math Glow": "warm_math_glow",
+        }
+        for value, expected in cases.items():
+            self.assertEqual(resolve_cc_name(value), expected, value)
+        self.assertEqual(resolve_cc_name("not a cc"), "")
 
     def test_every_preset_builds_a_grade_chain(self):
         for preset_id in CC_PRESETS:

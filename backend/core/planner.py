@@ -12,6 +12,7 @@ from .grade import (
     ENHANCERS,
     canonical_enhancer,
     normalize_cc_params,
+    resolve_cc_name,
 )
 from .media import MediaError
 
@@ -233,8 +234,9 @@ def resolve_cc_preset(prompt: str | None = None, style: str | None = None, niche
     # An explicit id wins, but a prompt phrase still decides when the id is bogus.
     for explicit in (style, niche):
         candidate = (explicit or "").strip()
-        if candidate in CC_PRESETS:
-            preset_id = candidate
+        resolved = resolve_cc_name(candidate)
+        if resolved:
+            preset_id = resolved
             break
         if candidate:
             preset_id = _match_keyword(candidate.lower()) or ""

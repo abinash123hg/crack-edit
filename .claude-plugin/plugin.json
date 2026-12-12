@@ -1,7 +1,7 @@
 {
   "name": "crack-edit",
   "version": "0.9.8",
-  "description": "Local CPU-first short-form video editor using FastAPI and FFmpeg. Includes beat-aware cuts, smart shot selection, long-video auto-splitting, speed ramps, creator effects, premium animated titles, audio finishing, vertical MP4 export, and render QA.",
+  "description": "Local CPU-first short-form video editor using FastAPI and FFmpeg. Includes beat-aware cuts, smart shot selection, long-video auto-splitting, speed ramps, creator effects, 4 pro CC presets (vibrance_glow, haze_contrast, dark_film_vignette, warm_math_glow), premium animated titles, audio finishing, vertical MP4 export, and render QA.",
   "author": {
     "name": "Abinash Swain"
   },
@@ -26,7 +26,12 @@
     "long-video",
     "auto-split",
     "beat-sync",
-    "phonk"
+    "phonk",
+    "vibrance-glow",
+    "haze-contrast",
+    "dark-film-vignette",
+    "warm-math-glow",
+    "color-grading"
   ],
   "skills": [
     "./skills/"

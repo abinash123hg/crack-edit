@@ -90,7 +90,7 @@ Everything below reaches the active single-pass renderer and is reported back in
 | Grade windows | `fx.adjustment_layer` with `start`/`end` | `composite.adjustment_layer_range` |
 | Speed ramps | `speed_ramp` keyframes + easing | timestamp remap |
 | Optical flow | `optical_flow_quality`, `shutter_angle` | `optical_flow` / `motion_blur` |
-| CC + Enhance | `cc_preset`, `cc_intensity`, `enhance_*` | `grade.build_cc_chain` |
+| CC + Enhance | `cc_preset`, `cc_intensity`, `cc_params`, `enhance_*` | `grade.build_cc_grade_filter` |
 | Camera / shake / vignette | prompt FX + `camera_mode` | `_build_fx_graph` |
 | Watermark, cutout, reframe, punch | studio fields | reframe + overlay stages |
 

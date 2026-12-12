@@ -1,6 +1,6 @@
 ---
 name: crack-edit
-description: Use CRACK EDIT to create short-form edits from raw clips and music, with beat-aware cuts, creator effects, smooth speed ramps, audio finishing, optional captions and vertical MP4 export.
+description: Use CRACK EDIT to create short-form edits from raw clips and music, with 4 pro CC presets (vibrance_glow, haze_contrast, dark_film_vignette, warm_math_glow), beat-aware cuts, creator effects, smooth speed ramps, audio finishing, optional captions and vertical MP4 export.
 ---
 
 # CRACK EDIT plugin
@@ -56,6 +56,32 @@ Pass `style` (also accepted as `niche` or `preset`) to `/api/analyze`, `/api/ren
 | `cinematic_luxury` | sparse 4–5 s | halation, grain, LUT | 103–107 %, drift | luxury_glass, serif gold | standard | on |
 
 Per-preset controls: `pacing_density`, `cutout_fx_mode` (`none`, `neon_glow`, `saber_glow`, `halftone_border`, `paper_tear`), `velocity_curve_aggressiveness` (0.5–2.0), `camera_impact_strength` (0.0–2.0), `typography_style`, `sound_design_intensity` (0.0–2.0), `safe_zone_preset` (`standard` or `compact`), `reframe` (bool).
+
+## CC presets (4) — name + prompt is enough
+
+The colour grade is driven by **the CC name plus the user's prompt**. Pass
+`cc_preset` (the exact id **or** the display name, e.g. `Vibrance Glow CC`),
+`cc_intensity` (0.0–1.0) and optional `cc_params` (JSON slider object). If no CC
+is named, `planner.resolve_cc_preset` reads the prompt and picks the matching
+mood automatically; the fallback is `vibrance_glow`.
+
+| CC id | Look | Sliders (`cc_params`) |
+|-------|------|-----------------------|
+| `vibrance_glow` | crisp sharpening, punchy S-curve, vibrance, highlight bloom | `sharpen_intensity`, `contrast_punch`, `highlight_glow` |
+| `haze_contrast` | micro-contrast, filmic curve, atmospheric haze | `sharpen_intensity`, `filmic_contrast`, `haze_amount` |
+| `dark_film_vignette` | dramatic contrast, compressed highlights, glow, vignette, grain | `highlight_compression`, `glow_intensity`, `grain_amount` |
+| `warm_math_glow` | warm golden split-tone, strong glow, deep vignette | `golden_warmth`, `glow_intensity`, `vignette_strength` |
+
+Prompt keywords: **vibrant / bright / clean / social / phonk / gaming / anime**
+→ `vibrance_glow`; **haze / filmic / cinematic / documentary / dreamy / travel**
+→ `haze_contrast`; **dark / noir / horror / night / thriller / grunge** →
+`dark_film_vignette`; **warm / gold / sunset / amber / luxury / fashion** →
+`warm_math_glow`. An explicit `cc_preset` always overrides the prompt.
+
+Example: `cc_preset=dark_film_vignette`, `cc_intensity=0.85`,
+`cc_params={"glow_intensity":0.2,"grain_amount":8}` plus the normal prompt
+("moody night drive, hard cuts on the bass") is the whole request — the planner,
+grade, render and QA all follow from it.
 
 ## QA gate — run on every render
 

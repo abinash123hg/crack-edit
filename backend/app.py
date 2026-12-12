@@ -29,6 +29,7 @@ from .core.grade import (
     list_cc_categories,
     list_cc_presets,
     list_niche_looks,
+    resolve_cc_name,
     normalize_cc_params,
 )
 from .core.masking import list_cutout_modes, mask_video, render_text_behind_subject
@@ -465,8 +466,9 @@ def _cc_payload(
     """
     preset_id, auto_enhancers = resolve_cc_preset(prompt, style=style, niche=niche)
     explicit = (cc_preset or "").strip()
-    if explicit in CC_PRESETS:
-        preset_id = explicit
+    resolved = resolve_cc_name(explicit)
+    if resolved:
+        preset_id = resolved
 
     amounts = {name: 0.0 for name in ENHANCER_ORDER}
     for name in auto_enhancers:
