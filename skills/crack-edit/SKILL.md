@@ -133,66 +133,32 @@ Act as an automated After Effects Creative Director. Supported styles and their 
 }
 ```
 
-### CC presets (50) and the Enhance Suite
+### CC presets (4) and the Enhance Suite
 
-`backend/core/grade.py` keeps the 50 most-used editor CCs as a data-driven
-registry (`CC_PRESETS`: five categories of ten). Every preset scales with one
-`intensity` value, `0.0` (neutral – no grade) to `1.0` (full look). Any of the
-six Enhance Suite parts can be stacked on top of any preset.
+`backend/core/grade.py` keeps exactly four pro CC pipelines translated from the
+owner's After Effects `.ffx` effect stacks. Every preset scales with one
+`intensity` value, `0.0` (neutral - no grade) to `1.0` (full look), and exposes
+three dedicated sliders through `/api/presets`. Any of the six Enhance Suite
+parts can be stacked on top of any preset.
 
-| Category | Presets |
-|----------|---------|
-| Dark, Moody & Phonk | obsidian_phonk, midnight_teal, abyss_cobalt, blood_moon, shadow_chrome, dark_emerald_noir, graphite_matte, crimson_night, cold_steel_4k, void_contrast |
-| Gaming, Fragmovie & High-Contrast 4K | valorant_neon, 4k_crystal_sharp, hyper_saturation, cyber_glitch_violet, esports_broadcast, warzone_tactical, apex_vibrant, neon_overdrive, ultra_hdr_pop, clean_montage_pro |
-| Anime / AMV & Velocity Edits | amv_dream_glow, sakura_warmth, emerald_aura, velvet_violet, manga_ink_contrast, shonen_fire, icy_katana, sunset_nostalgia_amv, cyber_tokyo_night, pastel_cloud |
-| Cinematic Reels, Vlogs & Social Viral | teal_and_orange_pro, clean_luxury_reel, golden_hour_glow, moody_travel_vlog, arctic_clean, warm_coffee_aesthetic, sunset_drive, editorial_fashion, tropical_aqua, soft_portrait_skin |
-| Film Emulation, Vintage & Retro | kodak_gold_2383, kodak_portra_400, cinestill_800t, fuji_superia_400, vintage_vhs_90s, bleach_bypass_cinema, bw_noir_silver, bw_soft_documentary, sepia_archive, retro_70s_sunfade |
+| Category | Preset | Sliders |
+|----------|--------|---------|
+| Vibrance Glow | `vibrance_glow` (Vibrance Glow CC) | sharpen_intensity, contrast_punch, highlight_glow |
+| Haze Contrast | `haze_contrast` (Haze Contrast CC) | sharpen_intensity, filmic_contrast, haze_amount |
+| Dark Film Vignette | `dark_film_vignette` (Dark Film Vignette CC) | highlight_compression, glow_intensity, grain_amount |
+| Warm Math Glow | `warm_math_glow` (Warm Math Glow CC) | golden_warmth, glow_intensity, vignette_strength |
 
-**Prompt → preset mapping** (`planner.resolve_cc_preset`, longest keyword wins;
+**Prompt -> preset mapping** (`planner.resolve_cc_preset`, longest keyword wins;
 an explicit preset id always overrides the prompt):
 
 | Prompt says | Preset |
 |-------------|--------|
-| phonk, dark, obsidian | `obsidian_phonk` |
-| car edit, cold steel, icy | `cold_steel_4k` |
-| valorant, fragmovie | `valorant_neon` |
-| 4k crystal / 4k sharp | `4k_crystal_sharp` |
-| esports, tournament | `esports_broadcast` |
-| warzone, tactical | `warzone_tactical` |
-| anime, amv, anime glow | `amv_dream_glow` |
-| cyber tokyo, neon city night | `cyber_tokyo_night` |
-| teal and orange | `teal_and_orange_pro` |
-| viral reel, clean luxury | `clean_luxury_reel` |
-| vlog, travel | `moody_travel_vlog` |
-| film, film emulation | `kodak_portra_400` |
-| kodak gold | `kodak_gold_2383` |
-| cinestill, halation film | `cinestill_800t` |
-| vhs | `vintage_vhs_90s` |
-| bw, black and white, noir | `bw_noir_silver` |
-| vintage, retro, sunfade | `retro_70s_sunfade` |
+| vibrant, bright, clean, social, viral, vlog, phonk, gaming, fragmovie, anime, 4k, high energy | `vibrance_glow` |
+| haze, filmic, cinematic, documentary, atmospheric, dreamy, soft, travel, moody | `haze_contrast` |
+| dark, noir, black, horror, dramatic, grunge, night, thriller | `dark_film_vignette` |
+| warm, gold, golden, sunset, amber, luxury, premium, fashion, beauty, teal and orange | `warm_math_glow` |
 
-**Enhance Suite** (`grade.ENHANCERS`) – all optional, all stackable:
-
-| Field | Range | What it does |
-|-------|-------|--------------|
-| `enhance_4k_clarity` | 0.0–1.0 | Multi-scale `unsharp` + micro-contrast for a crisp 4K feel |
-| `enhance_halation` | 0.0–1.0 | Highlight bloom (`split` → `gblur` → screen `blend`) |
-| `enhance_denoise` | 0.0–1.0 | `hqdn3d` cleanup before sharpening |
-| `enhance_deband` | bool / 0–1 | `deband` to kill banding in dark gradients |
-| `enhance_film_grain` | 0.0–1.0 | Luminance grain (`noise`) for film/vintage CCs |
-| `enhance_vignette` | 0.0–1.0 | Smooth edge darkening (`vignette`) |
-
-Auto-enable rules (applied when the caller sends `-1`): dark/phonk presets get
-`deband_clean` + `film_grain` (+ `cinematic_vignette`), gaming/4K presets get
-`4k_clarity_enhance`, AMV presets get `deband_clean` + `highlight_halation`,
-film presets get `film_grain` (`cinestill_800t` also gets `highlight_halation`).
-A prompt that asks for "4k enhance", "glow", "grain", "deband", "vignette" or
-"denoise" switches that enhancer on regardless of the preset.
-
-API fields for `/api/analyze`, `/api/render` and `/api/edit`: `cc_preset`
-(id or empty for auto), `cc_intensity` (0.0–1.0) and the six `enhance_*`
-fields, where `-1` means "keep the planner default" and `0` switches the part
-off. `/api/presets` returns `cc_presets`, `cc_categories` and `cc_enhancers`.
+The fallback/default CC everywhere is `vibrance_glow`.
 
 ### After Effects text bundle (54 presets)
 

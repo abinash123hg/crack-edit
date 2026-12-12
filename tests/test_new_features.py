@@ -184,7 +184,7 @@ class GradeTests(unittest.TestCase):
 
     def test_looks_expose_fallback_description(self):
         looks = list_niche_looks()
-        self.assertEqual(len(looks), 5)
+        self.assertEqual(len(looks), 4)
         self.assertTrue(all("fallback" in look for look in looks))
         self.assertIn("eq", get_niche_look_params("anime_amv"))
 
@@ -347,18 +347,18 @@ class ApiSurfaceTests(unittest.TestCase):
 
 
 class CCPresetPackTests(unittest.TestCase):
-    """The 50-preset CC pack and the six-part Enhance Suite."""
+    """The four-preset CC pack and the six-part Enhance Suite."""
 
-    def test_fifty_presets_across_five_categories(self):
-        self.assertEqual(len(CC_PRESETS), 50)
-        self.assertEqual(len(CC_CATEGORIES), 5)
+    def test_four_presets_across_four_categories(self):
+        self.assertEqual(len(CC_PRESETS), 4)
+        self.assertEqual(len(CC_CATEGORIES), 4)
         per_category = {}
         for preset in CC_PRESETS.values():
             per_category[preset["category"]] = per_category.get(preset["category"], 0) + 1
         self.assertEqual(
             sorted(per_category), sorted(item["id"] for item in CC_CATEGORIES)
         )
-        self.assertEqual(set(per_category.values()), {10})
+        self.assertEqual(set(per_category.values()), {1})
 
     def test_api_lists_every_preset_and_enhancer(self):
         from fastapi.testclient import TestClient
@@ -367,14 +367,15 @@ class CCPresetPackTests(unittest.TestCase):
 
         with TestClient(api) as client:
             body = client.get("/api/presets").json()
-        self.assertEqual(len(body["cc_presets"]), 50)
-        self.assertEqual(len(body["cc_categories"]), 5)
+        self.assertEqual(len(body["cc_presets"]), 4)
+        self.assertEqual(len(body["cc_categories"]), 4)
         self.assertEqual(len(body["cc_enhancers"]), 6)
         self.assertEqual({item["id"] for item in body["cc_presets"]}, set(CC_PRESETS))
         for preset in body["cc_presets"]:
             self.assertEqual(
                 preset["enhancers"], CC_ENHANCE_DEFAULTS.get(preset["id"], [])
             )
+            self.assertEqual(len(preset["sliders"]), 3)
 
     def test_every_preset_builds_a_grade_chain(self):
         for preset_id in CC_PRESETS:
@@ -383,19 +384,22 @@ class CCPresetPackTests(unittest.TestCase):
             self.assertIn("eq=", graph, preset_id)
 
     def test_intensity_scales_and_clamps(self):
-        full = build_cc_grade_filter("void_contrast", 1.0)
-        half = build_cc_grade_filter("void_contrast", 0.5)
+        full = build_cc_grade_filter("vibrance_glow", 1.0)
+        half = build_cc_grade_filter("vibrance_glow", 0.5)
         self.assertNotEqual(full, half)
-        self.assertIn("contrast=1.62", full)
-        self.assertIn("contrast=1.31", half)
-        self.assertEqual(build_cc_grade_filter("void_contrast", 0.0), "")
-        self.assertEqual(build_cc_grade_filter("void_contrast", -2.0), "")
-        self.assertEqual(build_cc_grade_filter("void_contrast", 4.0), full)
-        self.assertEqual(build_cc_grade_filter("void_contrast", "nonsense"), full)
+        self.assertIn("contrast=1.18", full)
+        self.assertIn("contrast=1.09", half)
+        self.assertIn("unsharp=3:3:", full)
+        self.assertEqual(build_cc_grade_filter("vibrance_glow", 0.0), "")
+        self.assertEqual(build_cc_grade_filter("vibrance_glow", -2.0), "")
+        self.assertEqual(build_cc_grade_filter("vibrance_glow", 4.0), full)
+        self.assertEqual(build_cc_grade_filter("vibrance_glow", "nonsense"), full)
 
     def test_each_enhancer_is_opt_in_and_stackable(self):
-        base = build_cc_grade_filter("clean_montage_pro", 1.0)
-        self.assertNotIn("unsharp", base)
+        base = build_cc_grade_filter("haze_contrast", 1.0)
+        self.assertNotIn("hqdn3d=", base)
+        self.assertNotIn("deband=", base)
+        self.assertNotIn("noise=alls=", base)
         expected = {
             "enable_4k_clarity": "unsharp=",
             "enable_halation": "blend=all_mode=screen",
@@ -405,10 +409,10 @@ class CCPresetPackTests(unittest.TestCase):
             "enable_vignette": "vignette=angle=",
         }
         for flag, needle in expected.items():
-            graph = build_cc_grade_filter("clean_montage_pro", 1.0, **{flag: True})
+            graph = build_cc_grade_filter("haze_contrast", 1.0, **{flag: True})
             self.assertIn(needle, graph, flag)
         stacked = build_cc_grade_filter(
-            "obsidian_phonk", 0.8,
+            "warm_math_glow", 0.8,
             enable_4k_clarity=0.6, enable_halation=0.5, enable_denoise=0.3,
             enable_deband=True, enable_film_grain=0.3, enable_vignette=0.4,
         )
@@ -429,7 +433,7 @@ class CCPresetPackTests(unittest.TestCase):
             graphs.append(
                 (
                     f"enhancer_{index}",
-                    build_cc_grade_filter("teal_and_orange_pro", 0.9, **flags),
+                    build_cc_grade_filter("warm_math_glow", 0.9, **flags),
                 )
             )
         for name, graph in graphs:
@@ -445,35 +449,37 @@ class CCPresetPackTests(unittest.TestCase):
 
 
 class CCPlannerMappingTests(unittest.TestCase):
-    """Natural-language prompts must map to the 50 presets + enhancer defaults."""
+    """Natural-language prompts must map to the 4 presets + enhancer defaults."""
 
     def test_prompt_keywords_pick_presets(self):
         cases = {
-            "dark phonk": "obsidian_phonk",
-            "anime dream glow": "amv_dream_glow",
-            "film emulation": "kodak_portra_400",
-            "4k crystal sharp": "4k_crystal_sharp",
-            "valorant neon": "valorant_neon",
-            "teal and orange": "teal_and_orange_pro",
+            "clean vibrant 4k": "vibrance_glow",
+            "phonk high energy": "vibrance_glow",
+            "filmic documentary haze": "haze_contrast",
+            "cinematic moody storytelling": "haze_contrast",
+            "dark noir night": "dark_film_vignette",
+            "horror thriller grunge": "dark_film_vignette",
+            "golden sunset luxury": "warm_math_glow",
+            "warm fashion beauty": "warm_math_glow",
         }
         for prompt, expected in cases.items():
             self.assertEqual(resolve_cc_preset(prompt)[0], expected, prompt)
 
     def test_explicit_preset_beats_the_prompt(self):
         self.assertEqual(
-            resolve_cc_preset("phonk", style="teal_and_orange_pro")[0],
-            "teal_and_orange_pro",
+            resolve_cc_preset("phonk", style="warm_math_glow")[0],
+            "warm_math_glow",
         )
 
-    def test_dark_and_amv_edits_auto_enable_enhancers(self):
-        _, phonk = resolve_cc_preset("phonk")
-        self.assertIn("deband_clean", phonk)
-        self.assertIn("film_grain", phonk)
-        _, amv = resolve_cc_preset("anime")
-        self.assertIn("deband_clean", amv)
-        self.assertIn("highlight_halation", amv)
-        _, gaming = resolve_cc_preset("valorant")
-        self.assertIn("4k_clarity_enhance", gaming)
+    def test_mood_presets_auto_enable_enhancers(self):
+        _, crisp = resolve_cc_preset("phonk 4k")
+        self.assertIn("4k_clarity_enhance", crisp)
+        _, moody = resolve_cc_preset("cold moody documentary")
+        self.assertIn("deband_clean", moody)
+        _, dark = resolve_cc_preset("dark film noir")
+        self.assertIn("deband_clean", dark)
+        _, gold = resolve_cc_preset("golden sunset hype")
+        self.assertIn("cinematic_vignette", gold)
 
     def test_prompt_can_request_an_enhancer(self):
         _, defaults = resolve_cc_preset("clean montage with 4k enhance and deband")
@@ -498,7 +504,7 @@ class CCPlanRoundTripTests(unittest.TestCase):
         validated = validate_edit_plan(
             self._plan(
                 {
-                    "preset": "teal_and_orange_pro",
+                    "preset": "warm_math_glow",
                     "intensity": 0.6,
                     "enhancers": {"deband_clean": 1.0, "film_grain": 0.3},
                     "explicit_preset": True,
@@ -508,7 +514,7 @@ class CCPlanRoundTripTests(unittest.TestCase):
             3.0,
         )
         block = validated["cc"]
-        self.assertEqual(block["preset"], "teal_and_orange_pro")
+        self.assertEqual(block["preset"], "warm_math_glow")
         self.assertAlmostEqual(block["intensity"], 0.6)
         self.assertEqual(block["enhancers"], {"deband_clean": 1.0, "film_grain": 0.3})
         self.assertTrue(block["explicit_preset"])
@@ -520,17 +526,32 @@ class CCPlanRoundTripTests(unittest.TestCase):
         validated = validate_edit_plan(
             self._plan(
                 {
-                    "preset": "obsidian_phonk",
+                    "preset": "vibrance_glow",
                     "intensity": 0.8,
                     "enhancers": {"deband_clean": 1.0},
+                    "params": {"sharpen_intensity": 2.0, "contrast_punch": 1.3},
                 }
             ),
             3.0,
         )
         graph = _grade_filter_for_plan(validated)
         self.assertIn("deband=", graph)
-        self.assertIn("colorbalance=", graph)
-        self.assertIn("contrast=1.224", graph)
+        self.assertIn("curves=master=", graph)
+        self.assertIn("contrast=1.24", graph)
+        self.assertIn("unsharp=3:3:1.6:", graph)
+
+    def test_cc_slider_params_round_trip(self):
+        validated = validate_edit_plan(
+            self._plan(
+                {
+                    "preset": "warm_math_glow",
+                    "intensity": 1.0,
+                    "params": {"golden_warmth": 0.5},
+                }
+            ),
+            3.0,
+        )
+        self.assertAlmostEqual(validated["cc"]["params"]["golden_warmth"], 0.5)
 
     def test_bad_cc_values_are_sanitised_not_forwarded(self):
         validated = validate_edit_plan(
@@ -566,6 +587,34 @@ class CCPlanRoundTripTests(unittest.TestCase):
             {"duration": 3.0, "segments": [{"start": 0.0, "end": 3.0}]}, 3.0
         )
         self.assertNotIn("cc", validated)
+
+
+
+
+class CCPresetRenderTests(unittest.TestCase):
+    """Every new preset must render a real frame without FFmpeg errors."""
+
+    def test_all_four_presets_render_a_frame(self):
+        import shutil
+        import tempfile
+
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            self.skipTest("ffmpeg is not installed")
+        with tempfile.TemporaryDirectory() as folder:
+            for preset_id in CC_PRESETS:
+                out = Path(folder) / f"{preset_id}.png"
+                graph = build_cc_grade_filter(preset_id, 1.0)
+                proc = subprocess.run(
+                    [
+                        ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                        "-f", "lavfi", "-i", "color=c=red:s=128x228:r=10:d=0.2",
+                        "-vf", graph, "-frames:v", "1", str(out),
+                    ],
+                    capture_output=True, text=True, timeout=120,
+                )
+                self.assertEqual(proc.returncode, 0, f"{preset_id}: {proc.stderr[-300:]}")
+                self.assertTrue(out.exists() and out.stat().st_size > 0)
 
 
 if __name__ == "__main__":

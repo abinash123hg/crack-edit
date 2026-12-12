@@ -171,7 +171,7 @@ split a flash into two cuts, and beat sync remains an energy estimate.
 | **Speed-ramp presets** | Classic `1× → ~2.8–3× → 0.35–0.4× → 1×` + optical-flow / Bezier helper |
 | **Preview mode** | Fast lower-res test render path |
 | **Auto loudness** | Loudness normalisation target **−14 LUFS / −1.5 dBTP** |
-| **Style presets / Export profiles** | Complete - 50 CC presets + Enhance Suite |
+| **Style presets / Export profiles** | Complete - 4 pro CC presets + Enhance Suite |
 
 ---
 
@@ -380,7 +380,7 @@ mirrors the app's finishing looks using native effects only (no plugins):
 
 - Beat detection to layer markers, shake/zoom expressions, impact flashes.
 - 4K crisp master look, studio watermark, cutout rig (text behind subject).
-- **50 CC presets + Enhance Suite** applied as one adjustment layer.
+- **4 pro CC presets + Enhance Suite** applied as one adjustment layer.
 - **54 premium text presets** in 11 categories: kinetic, cinematic, social,
   glitch, minimal, fire & burn, neon glow & shade, chrome/foil/gradient,
   karaoke captions, flip/stretch/wave, and retro/echo.

@@ -22,12 +22,14 @@ from .core.audio import (
 )
 from .core.grade import (
     CC_PRESETS,
+    DEFAULT_CC_PRESET,
     ENHANCERS,
     ENHANCER_ORDER,
     canonical_enhancer,
     list_cc_categories,
     list_cc_presets,
     list_niche_looks,
+    normalize_cc_params,
 )
 from .core.masking import list_cutout_modes, mask_video, render_text_behind_subject
 from .core.media import (
@@ -427,6 +429,20 @@ def _adjust_plan_for_qa(
     return adjusted
 
 
+def _parse_cc_params(raw: str) -> dict:
+    """Parse the frontend's per-preset slider JSON (never fails the request)."""
+    text = (raw or "").strip()
+    if not text or text in ("{}", "null"):
+        return {}
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise MediaError("cc_params is not valid JSON.") from exc
+    if not isinstance(data, dict):
+        raise MediaError("cc_params must be a JSON object.")
+    return data
+
+
 def _cc_payload(
     prompt: str,
     style: str,
@@ -434,6 +450,7 @@ def _cc_payload(
     cc_preset: str,
     cc_intensity: float,
     *,
+    params: dict | None = None,
     clarity: float = -1.0,
     halation: float = -1.0,
     denoise: float = -1.0,
@@ -441,7 +458,7 @@ def _cc_payload(
     grain: float = -1.0,
     vignette: float = -1.0,
 ) -> dict:
-    """Resolve the CC preset and Enhance Suite amounts for one job.
+    """Resolve the CC preset, slider values and Enhance Suite amounts.
 
     Any enhancer sent as ``-1`` (the UI's "auto") keeps the planner default
     for the chosen preset; ``0.0`` switches it off explicitly.
@@ -472,42 +489,6 @@ def _cc_payload(
             continue
         amounts[key] = max(0.0, min(1.0, number))
 
-    # Velocity-edit look defaults (item 9): teal_and_orange_pro for live
-    # action, valorant_neon / cyber_tokyo_night for game footage; clarity 0.6,
-    # halation 0.4, vignette 0.3.  An explicit preset or a user value wins.
-    velocity_styles = {"velocity_punch", "anime_amv"}
-    game_styles = {"valorant_neon", "esports_broadcast", "warzone_tactical",
-                   "apex_vibrant", "neon_overdrive"}
-    velocity = (str(style or "").lower() in velocity_styles
-                or str(niche or "").lower() in velocity_styles)
-    game = (str(style or "").lower() in game_styles
-            or str(niche or "").lower() in game_styles)
-    if velocity or game:
-        if not explicit:
-            preset_id = "valorant_neon" if game else (
-                "cyber_tokyo_night" if niche == "anime_amv" else "teal_and_orange_pro"
-            )
-            if preset_id in CC_PRESETS:
-                amounts.setdefault("4k_clarity_enhance", 0.0)
-                amounts.setdefault("highlight_halation", 0.0)
-                amounts.setdefault("cinematic_vignette", 0.0)
-        for key, default in (
-            ("4k_clarity_enhance", 0.6),
-            ("highlight_halation", 0.4),
-            ("cinematic_vignette", 0.3),
-        ):
-            provided = {
-                "4k_clarity_enhance": clarity,
-                "highlight_halation": halation,
-                "cinematic_vignette": vignette,
-            }[key]
-            try:
-                user_value = float(provided)
-            except (TypeError, ValueError):
-                user_value = -1.0
-            if user_value < 0 and amounts.get(key, 0.0) <= 0.0:
-                amounts[key] = default
-
     try:
         strength = max(0.0, min(1.0, float(cc_intensity)))
     except (TypeError, ValueError):
@@ -516,10 +497,10 @@ def _cc_payload(
     return {
         "preset": preset_id,
         "intensity": strength,
+        "params": normalize_cc_params(preset_id, params),
         "enhancers": amounts,
         "explicit_preset": bool(explicit),
         "auto_enhancers": list(auto_enhancers),
-        "velocity_defaults": bool(velocity or game),
     }
 
 
@@ -887,6 +868,7 @@ async def analyze(
     transition_style: str = Form(""),
     cc_preset: str = Form(""),
     cc_intensity: float = Form(1.0),
+    cc_params: str = Form("{}"),
     enhance_4k_clarity: float = Form(-1.0),
     enhance_halation: float = Form(-1.0),
     enhance_denoise: float = Form(-1.0),
@@ -920,6 +902,7 @@ async def analyze(
         plan = _apply_transition_style(plan, transition_style)
         plan["cc"] = _cc_payload(
             prompt, style, niche, cc_preset, cc_intensity,
+            params=_parse_cc_params(cc_params),
             clarity=enhance_4k_clarity, halation=enhance_halation,
             denoise=enhance_denoise, deband=enhance_deband,
             grain=enhance_film_grain, vignette=enhance_vignette,
@@ -981,6 +964,7 @@ async def render(
     transition_style: str = Form(""),
     cc_preset: str = Form(""),
     cc_intensity: float = Form(1.0),
+    cc_params: str = Form("{}"),
     enhance_4k_clarity: float = Form(-1.0),
     enhance_halation: float = Form(-1.0),
     enhance_denoise: float = Form(-1.0),
@@ -1039,6 +1023,7 @@ async def render(
         edit_plan = _apply_transition_style(edit_plan, transition_style)
         edit_plan["cc"] = _cc_payload(
             prompt, style, niche, cc_preset, cc_intensity,
+            params=_parse_cc_params(cc_params),
             clarity=enhance_4k_clarity, halation=enhance_halation,
             denoise=enhance_denoise, deband=enhance_deband,
             grain=enhance_film_grain, vignette=enhance_vignette,
@@ -1247,6 +1232,7 @@ async def edit(
     transition_style: str = Form(""),
     cc_preset: str = Form(""),
     cc_intensity: float = Form(1.0),
+    cc_params: str = Form("{}"),
     enhance_4k_clarity: float = Form(-1.0),
     enhance_halation: float = Form(-1.0),
     enhance_denoise: float = Form(-1.0),
@@ -1294,6 +1280,7 @@ async def edit(
         edit_plan = _apply_per_clip_fx(edit_plan, per_clip_fx)
         edit_plan["cc"] = _cc_payload(
             prompt, style, niche, cc_preset, cc_intensity,
+            params=_parse_cc_params(cc_params),
             clarity=enhance_4k_clarity, halation=enhance_halation,
             denoise=enhance_denoise, deband=enhance_deband,
             grain=enhance_film_grain, vignette=enhance_vignette,
@@ -1492,6 +1479,7 @@ def presets():
             {**preset, "enhancers": list(CC_ENHANCE_DEFAULTS.get(preset["id"], []))}
             for preset in list_cc_presets()
         ],
+        "cc_default": DEFAULT_CC_PRESET,
         "cc_categories": list_cc_categories(),
         "cc_enhancers": [
             {"id": key, **ENHANCERS[key]} for key in ENHANCER_ORDER

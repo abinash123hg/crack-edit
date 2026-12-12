@@ -63,7 +63,7 @@ $("ccIntensity").addEventListener("input", () => {
   $("ccIntensityValue").textContent = Number($("ccIntensity").value);
 });
 
-// --- 50 CC presets + Enhance Suite -----------------------------------------
+// --- 4 pro CC presets + dynamic sliders + Enhance Suite --------------------
 const CC_FIELDS = {
   enhance_4k_clarity: ["enhance4k", "enhance4kAmount"],
   enhance_halation: ["enhanceHalation", "enhanceHalationAmount"],
@@ -83,6 +83,8 @@ const CC_DEFAULT_TO_FIELD = {
 };
 const ccTouched = new Set();
 let ccPresets = [];
+let ccSliderValues = {};
+let ccDefaultPreset = "vibrance_glow";
 
 function renderCcOptions(filter = "") {
   const select = $("ccPreset");
@@ -118,13 +120,62 @@ function applyCcDefaults(presetId) {
     if (!box) return;
     box.checked = defaults.some((name) => CC_DEFAULT_TO_FIELD[name] === field);
   });
+  renderCcSliders(presetId);
   ccTouched.clear();
+}
+
+// Render the three tunable sliders returned by /api/presets for the selected CC.
+function renderCcSliders(presetId) {
+  const host = $("ccSliders");
+  if (!host) return;
+  const preset = ccPresets.find((item) => item.id === presetId)
+    || ccPresets.find((item) => item.id === ccDefaultPreset)
+    || ccPresets[0];
+  host.innerHTML = "";
+  ccSliderValues = {};
+  if (!preset || !Array.isArray(preset.sliders) || !preset.sliders.length) return;
+
+  const title = document.createElement("span");
+  title.textContent = `${preset.label} Adjustments`;
+  host.appendChild(title);
+
+  preset.sliders.forEach((slider) => {
+    const id = slider.id;
+    const value = Number(slider.default ?? 0);
+    ccSliderValues[id] = value;
+
+    const label = document.createElement("label");
+    label.style.display = "block";
+    const text = document.createElement("span");
+    const output = document.createElement("output");
+    output.textContent = String(value);
+    text.textContent = `${slider.label || id}: `;
+    text.appendChild(output);
+
+    const input = document.createElement("input");
+    input.type = "range";
+    input.id = `cc_${id}`;
+    input.min = String(slider.min ?? 0);
+    input.max = String(slider.max ?? 1);
+    input.step = String(slider.step ?? 0.01);
+    input.value = String(value);
+    input.addEventListener("input", () => {
+      ccSliderValues[id] = Number(input.value);
+      output.textContent = String(input.value);
+    });
+    input.addEventListener("change", () => { invalidateCurrentJob(); });
+
+    label.appendChild(text);
+    label.appendChild(input);
+    host.appendChild(label);
+  });
 }
 
 function ccPayload() {
   const payload = {
     cc_preset: $("ccPreset") ? $("ccPreset").value : "",
     cc_intensity: String((Number($("ccIntensity").value) || 0) / 100),
+    cc_params: JSON.stringify(ccSliderValues),
   };
   Object.entries(CC_FIELDS).forEach(([field, [boxId, amountId]]) => {
     const box = $(boxId);
@@ -140,6 +191,8 @@ function ccPayload() {
 
 if ($("ccPreset")) {
   $("ccPreset").addEventListener("change", () => applyCcDefaults($("ccPreset").value));
+  // Keep the manual slider handlers in sync with the dynamically rebuilt panel.
+  if ($("ccSliders")) renderCcSliders($("ccPreset").value || ccDefaultPreset);
   Object.entries(CC_FIELDS).forEach(([field, [boxId, amountId]]) => {
     const box = $(boxId);
     if (box) box.addEventListener("change", () => ccTouched.add(field));
@@ -150,7 +203,12 @@ if ($("ccPreset")) {
   if (search) search.addEventListener("input", () => renderCcOptions(search.value));
   fetch("/api/presets")
     .then((response) => response.json())
-    .then((body) => { ccPresets = body.cc_presets || []; renderCcOptions(); })
+    .then((body) => {
+      ccPresets = body.cc_presets || [];
+      ccDefaultPreset = body.cc_default || "vibrance_glow";
+      renderCcOptions();
+      renderCcSliders($("ccPreset").value || ccDefaultPreset);
+    })
     .catch(() => {});
 }
 

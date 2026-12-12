@@ -11,65 +11,18 @@
     Then restart AE → Window → GHXZ_Lightweight_Toolkit.jsx
 */
 
-// ---- 50 CC preset data (generated from backend/core/grade.py) ----
+// ---- 4 pro CC preset data (generated from backend/core/grade.py) ----
 var CC_CATEGORIES = [
-        {id: "dark_moody_phonk", label: "Dark, Moody & Phonk"},
-        {id: "gaming_4k", label: "Gaming, Fragmovie & High-Contrast 4K"},
-        {id: "anime_amv", label: "Anime / AMV & Velocity Edits"},
-        {id: "cinematic_social", label: "Cinematic Reels, Vlogs & Social Viral"},
-        {id: "film_vintage", label: "Film Emulation, Vintage & Retro"}
+        {id: "vibrance_glow", label: "Vibrance Glow"},
+        {id: "haze_contrast", label: "Haze Contrast"},
+        {id: "dark_film_vignette", label: "Dark Film Vignette"},
+        {id: "warm_math_glow", label: "Warm Math Glow"}
     ];
 var CC_PRESETS = [
-        {id: "obsidian_phonk", label: "Obsidian Phonk", cat: "dark_moody_phonk", contrast: 1.28, saturation: 0.88, brightness: 0.0, warmth: -4.0, tint: 0.0},
-        {id: "midnight_teal", label: "Midnight Teal", cat: "dark_moody_phonk", contrast: 1.15, saturation: 0.82, brightness: 0.0, warmth: -2.0, tint: 0.0},
-        {id: "abyss_cobalt", label: "Abyss Cobalt", cat: "dark_moody_phonk", contrast: 1.3, saturation: 0.7, brightness: 0.0, warmth: -1.5, tint: 0.0},
-        {id: "blood_moon", label: "Blood Moon", cat: "dark_moody_phonk", contrast: 1.42, saturation: 0.55, brightness: 0.0, warmth: 6.5, tint: 0.0},
-        {id: "shadow_chrome", label: "Shadow Chrome", cat: "dark_moody_phonk", contrast: 1.45, saturation: 0.35, brightness: 0.0, warmth: -0.5, tint: 0.0},
-        {id: "dark_emerald_noir", label: "Dark Emerald Noir", cat: "dark_moody_phonk", contrast: 1.2, saturation: 0.62, brightness: 0.0, warmth: -1.0, tint: 0.0},
-        {id: "graphite_matte", label: "Graphite Matte", cat: "dark_moody_phonk", contrast: 1.08, saturation: 0.55, brightness: 0.06, warmth: 0.0, tint: 0.0},
-        {id: "crimson_night", label: "Crimson Night", cat: "dark_moody_phonk", contrast: 1.35, saturation: 0.68, brightness: 0.0, warmth: 8.0, tint: 0.0},
-        {id: "cold_steel_4k", label: "Cold Steel 4K", cat: "dark_moody_phonk", contrast: 1.36, saturation: 0.55, brightness: 0.0, warmth: -4.0, tint: 0.0},
-        {id: "void_contrast", label: "Void Contrast", cat: "dark_moody_phonk", contrast: 1.62, saturation: 0.32, brightness: 0.0, warmth: 0.0, tint: 0.0},
-        {id: "valorant_neon", label: "Valorant Neon", cat: "gaming_4k", contrast: 1.22, saturation: 1.32, brightness: 0.0, warmth: -6.0, tint: 0.0},
-        {id: "4k_crystal_sharp", label: "4K Crystal Sharp", cat: "gaming_4k", contrast: 1.18, saturation: 1.05, brightness: 0.0, warmth: 0.0, tint: 0.0},
-        {id: "hyper_saturation", label: "Hyper Saturation", cat: "gaming_4k", contrast: 1.3, saturation: 1.55, brightness: 0.0, warmth: 0.0, tint: 0.0},
-        {id: "cyber_glitch_violet", label: "Cyber Glitch Violet", cat: "gaming_4k", contrast: 1.4, saturation: 1.15, brightness: 0.0, warmth: -1.0, tint: 0.0},
-        {id: "esports_broadcast", label: "Esports Broadcast", cat: "gaming_4k", contrast: 1.12, saturation: 1.08, brightness: 0.03, warmth: 0.0, tint: 0.0},
-        {id: "warzone_tactical", label: "Warzone Tactical", cat: "gaming_4k", contrast: 1.25, saturation: 0.72, brightness: 0.0, warmth: 4.0, tint: 3.0},
-        {id: "apex_vibrant", label: "Apex Vibrant", cat: "gaming_4k", contrast: 1.24, saturation: 1.28, brightness: 0.0, warmth: 7.0, tint: 0.0},
-        {id: "neon_overdrive", label: "Neon Overdrive", cat: "gaming_4k", contrast: 1.35, saturation: 1.45, brightness: 0.0, warmth: 2.0, tint: 0.0},
-        {id: "ultra_hdr_pop", label: "Ultra HDR Pop", cat: "gaming_4k", contrast: 1.5, saturation: 1.2, brightness: 0.0, warmth: 0.0, tint: 0.0},
-        {id: "clean_montage_pro", label: "Clean Montage Pro", cat: "gaming_4k", contrast: 1.15, saturation: 1.12, brightness: 0.02, warmth: 0.0, tint: 0.0},
-        {id: "amv_dream_glow", label: "AMV Dream Glow", cat: "anime_amv", contrast: 1.12, saturation: 1.25, brightness: 0.0, warmth: -0.5, tint: 0.0},
-        {id: "sakura_warmth", label: "Sakura Warmth", cat: "anime_amv", contrast: 1.08, saturation: 1.18, brightness: 0.0, warmth: 4.0, tint: -5.0},
-        {id: "emerald_aura", label: "Emerald Aura", cat: "anime_amv", contrast: 1.25, saturation: 1.3, brightness: 0.0, warmth: 0.0, tint: 9.0},
-        {id: "velvet_violet", label: "Velvet Violet", cat: "anime_amv", contrast: 1.3, saturation: 1.15, brightness: 0.0, warmth: -1.0, tint: 0.0},
-        {id: "manga_ink_contrast", label: "Manga Ink Contrast", cat: "anime_amv", contrast: 1.55, saturation: 1.1, brightness: 0.0, warmth: 0.0, tint: 0.0},
-        {id: "shonen_fire", label: "Shonen Fire", cat: "anime_amv", contrast: 1.4, saturation: 1.35, brightness: 0.0, warmth: 11.0, tint: 0.0},
-        {id: "icy_katana", label: "Icy Katana", cat: "anime_amv", contrast: 1.3, saturation: 0.85, brightness: 0.0, warmth: -5.0, tint: 0.0},
-        {id: "sunset_nostalgia_amv", label: "Sunset Nostalgia AMV", cat: "anime_amv", contrast: 1.1, saturation: 1.1, brightness: 0.04, warmth: 12.0, tint: -2.5},
-        {id: "cyber_tokyo_night", label: "Cyber Tokyo Night", cat: "anime_amv", contrast: 1.42, saturation: 1.28, brightness: 0.0, warmth: 1.0, tint: 0.0},
-        {id: "pastel_cloud", label: "Pastel Cloud", cat: "anime_amv", contrast: 1.02, saturation: 1.05, brightness: 0.08, warmth: 0.0, tint: 0.0},
-        {id: "teal_and_orange_pro", label: "Teal & Orange Pro", cat: "cinematic_social", contrast: 1.2, saturation: 1.05, brightness: 0.0, warmth: 8.0, tint: 0.0},
-        {id: "clean_luxury_reel", label: "Clean Luxury Reel", cat: "cinematic_social", contrast: 1.06, saturation: 1.0, brightness: 0.06, warmth: 1.0, tint: 0.0},
-        {id: "golden_hour_glow", label: "Golden Hour Glow", cat: "cinematic_social", contrast: 1.1, saturation: 1.15, brightness: 0.03, warmth: 12.5, tint: 1.5},
-        {id: "moody_travel_vlog", label: "Moody Travel Vlog", cat: "cinematic_social", contrast: 1.28, saturation: 0.86, brightness: 0.0, warmth: 3.0, tint: 0.0},
-        {id: "arctic_clean", label: "Arctic Clean", cat: "cinematic_social", contrast: 1.15, saturation: 0.9, brightness: 0.05, warmth: -2.5, tint: 0.0},
-        {id: "warm_coffee_aesthetic", label: "Warm Coffee Aesthetic", cat: "cinematic_social", contrast: 1.08, saturation: 0.95, brightness: 0.03, warmth: 10.0, tint: 1.5},
-        {id: "sunset_drive", label: "Sunset Drive", cat: "cinematic_social", contrast: 1.3, saturation: 1.15, brightness: 0.0, warmth: 8.5, tint: 0.0},
-        {id: "editorial_fashion", label: "Editorial Fashion", cat: "cinematic_social", contrast: 1.32, saturation: 0.72, brightness: 0.0, warmth: -1.0, tint: 0.0},
-        {id: "tropical_aqua", label: "Tropical Aqua", cat: "cinematic_social", contrast: 1.18, saturation: 1.35, brightness: 0.0, warmth: -1.0, tint: 0.0},
-        {id: "soft_portrait_skin", label: "Soft Portrait Skin", cat: "cinematic_social", contrast: 1.05, saturation: 1.02, brightness: 0.04, warmth: 3.0, tint: 0.0},
-        {id: "kodak_gold_2383", label: "Kodak Gold 2383", cat: "film_vintage", contrast: 1.15, saturation: 1.08, brightness: 0.0, warmth: 8.5, tint: 2.5},
-        {id: "kodak_portra_400", label: "Kodak Portra 400", cat: "film_vintage", contrast: 1.06, saturation: 0.98, brightness: 0.03, warmth: 3.0, tint: -0.5},
-        {id: "cinestill_800t", label: "CineStill 800T", cat: "film_vintage", contrast: 1.18, saturation: 0.92, brightness: 0.0, warmth: 7.0, tint: 0.0},
-        {id: "fuji_superia_400", label: "Fuji Superia 400", cat: "film_vintage", contrast: 1.2, saturation: 1.06, brightness: 0.0, warmth: -1.0, tint: 6.0},
-        {id: "vintage_vhs_90s", label: "Vintage VHS 90s", cat: "film_vintage", contrast: 1.02, saturation: 0.82, brightness: 0.07, warmth: 8.5, tint: 1.0},
-        {id: "bleach_bypass_cinema", label: "Bleach Bypass Cinema", cat: "film_vintage", contrast: 1.55, saturation: 0.3, brightness: 0.0, warmth: 0.0, tint: 0.0},
-        {id: "bw_noir_silver", label: "BW Noir Silver", cat: "film_vintage", contrast: 1.5, saturation: 0.0, brightness: 0.0, warmth: 0.0, tint: 0.0},
-        {id: "bw_soft_documentary", label: "BW Soft Documentary", cat: "film_vintage", contrast: 1.08, saturation: 0.0, brightness: 0.05, warmth: 0.0, tint: 0.0},
-        {id: "sepia_archive", label: "Sepia Archive", cat: "film_vintage", contrast: 1.05, saturation: 0.0, brightness: 0.0, warmth: 15.0, tint: 2.5},
-        {id: "retro_70s_sunfade", label: "Retro 70s Sunfade", cat: "film_vintage", contrast: 1.0, saturation: 0.78, brightness: 0.06, warmth: 8.0, tint: 0.0}
+        {id: "vibrance_glow", label: "Vibrance Glow CC", cat: "vibrance_glow", contrast: 1.18, saturation: 1.10, brightness: 0.02, warmth: 0.0, tint: 0.0},
+        {id: "haze_contrast", label: "Haze Contrast CC", cat: "haze_contrast", contrast: 1.16, saturation: 1.02, brightness: 0.01, warmth: -2.0, tint: 2.0},
+        {id: "dark_film_vignette", label: "Dark Film Vignette CC", cat: "dark_film_vignette", contrast: 1.34, saturation: 0.88, brightness: -0.02, warmth: -1.0, tint: 0.0},
+        {id: "warm_math_glow", label: "Warm Math Glow CC", cat: "warm_math_glow", contrast: 1.18, saturation: 1.10, brightness: 0.02, warmth: 16.0, tint: 6.0}
     ];
 
 // ---- Premium Text Bundle: 54 native text animations ----
@@ -348,15 +301,15 @@ var TEXT_BUNDLE_PRESETS = [
                 });
             };
 
-            // ---- 50 CC + Enhance Pack ----
-            var ccGroup = pal.add("panel", undefined, "7. 50 CC + Enhance Pack");
+            // ---- 4 CC + Enhance Pack ----
+            var ccGroup = pal.add("panel", undefined, "7. 4 CC + Enhance Pack");
             ccGroup.orientation = "column";
             ccGroup.alignChildren = ["fill", "top"];
             ccGroup.margins = 10;
 
             var ccCatRow = ccGroup.add("group");
             ccCatRow.add("statictext", undefined, "Category:");
-            var ccCatDrop = ccCatRow.add("dropdownlist", undefined, ["All 50 presets"]);
+            var ccCatDrop = ccCatRow.add("dropdownlist", undefined, ["All 4 presets"]);
             for (var ci = 0; ci < CC_CATEGORIES.length; ci++) {
                 ccCatDrop.add("item", CC_CATEGORIES[ci].label);
             }
@@ -907,7 +860,7 @@ var TEXT_BUNDLE_PRESETS = [
     }
 
     // =========================================================================
-    // 9. 50 CC + ENHANCE PACK (one adjustment layer, native effects only)
+    // 9. 3 CC + ENHANCE PACK (one adjustment layer, native effects only)
     // =========================================================================
     function applyCcPack(preset, intensity, sharpen, glow, grain, vignette) {
         var comp = app.project.activeItem;

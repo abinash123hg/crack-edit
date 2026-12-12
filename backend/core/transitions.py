@@ -303,33 +303,25 @@ def liquid_smear(params: Mapping[str, Any] | None = None) -> str:
     if direction not in {"horizontal", "vertical"}:
         raise FilterError("liquid_smear direction must be horizontal or vertical.")
     axis = "x" if direction == "horizontal" else "y"
-    blur = 6
-    if axis == "x":
-        return graph(
-            segment(in_label, ["format=yuv420p", "setsar=1"], "ls_in"),
-            segment(
-                "ls_in",
-                [
-                    f"gblur=sigma={blur}:steps=2",
-                    "colorchannelmixer=rr=1.05:gg=0.95:bb=1.0",
-                    "setsar=1",
-                ],
-                out_label,
-            ),
-        )
-    else:
-        return graph(
-            segment(in_label, ["format=yuv420p", "setsar=1"], "ls_in"),
-            segment(
-                "ls_in",
-                [
-                    f"gblur=sigma={blur}:steps=2",
-                    "colorchannelmixer=rr=1.05:gg=0.95:bb=1.0",
-                    "setsar=1",
-                ],
-                out_label,
-            ),
-        )
+    blur = 12
+    blur_expr = (
+        f"gblur=sigma={blur}:sigmaV=0:steps=2"
+        if axis == "x"
+        else f"gblur=sigma=0:sigmaV={blur}:steps=2"
+    )
+    gate = f"enable='between(t,{at_time:.3f},{at_time + duration:.3f})'"
+    return graph(
+        segment(in_label, ["format=yuv420p", "setsar=1"], "ls_in"),
+        segment(
+            "ls_in",
+            [
+                f"{blur_expr}:{gate}" if "sigmaV" in blur_expr else blur_expr,
+                "colorchannelmixer=rr=1.05:gg=0.95:bb=1.0",
+                "setsar=1",
+            ],
+            out_label,
+        ),
+    )
 
 
 def spin_90(params: Mapping[str, Any] | None = None) -> str:
@@ -356,7 +348,7 @@ def spin_90(params: Mapping[str, Any] | None = None) -> str:
             "sp_in",
             [
                 f"rotate={angle_expr}:c=black:ow={width}:oh={height}",
-                "scale=iw*1.2:ih*1.2",
+                "scale=iw*2.05:ih*2.05",
                 f"crop={width}:{height}",
                 "gblur=sigma=2",
                 "tblend=all_mode=average",
@@ -422,7 +414,7 @@ def velocity_chain(
     span = max(1.0 / max(1, fps), frames / float(max(1, fps)))
     if name == "liquid_smear":
         return (
-            "gblur=sigma=6:steps=2,"
+            f"gblur=sigma=6:steps=2:enable='between(t,0,{span:.4f})',"
             "colorchannelmixer=rr=1.05:gg=0.95:bb=1.0"
         )
     if name == "spin_90":
@@ -431,12 +423,12 @@ def velocity_chain(
         return (
             f"rotate='PI/2*sin(PI*min(t/{span:.4f},1))':c=black:"
             f"ow={width}:oh={height},"
-            f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-            f"crop={width}:{height},gblur=sigma=1.5"
+            f"scale=iw*2.05:ih*2.05,"
+            f"crop={width}:{height},setsar=1,gblur=sigma=1.5"
         )
     if name == "speed_streak":
         return (
-            "gblur=sigma=3,"
+            f"gblur=sigma=3:enable='between(t,0,{span:.4f})',"
             "noise=alls=28:allf=t+u,"
             "tblend=all_mode=average"
         )

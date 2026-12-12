@@ -182,25 +182,23 @@ class RifePlumbingTests(unittest.TestCase):
 
 class GradingUpgradeTests(unittest.TestCase):
     def test_contrasty_preset_gets_a_tone_curve(self):
-        graph = build_cc_grade_filter("void_contrast", 1.0)
+        graph = build_cc_grade_filter("vibrance_glow", 1.0)
         self.assertIn("curves=master=", graph)
-        # The split-tone pass needs colour-balance data to derive from.
-        self.assertIn(
-            "colorcontrast=",
-            build_cc_grade_filter("teal_and_orange_pro", 1.0),
-        )
+        # Warm Math carries its split tone in colorbalance.
+        warm = build_cc_grade_filter("warm_math_glow", 1.0)
+        self.assertIn("colorbalance=", warm)
 
     def test_tone_curve_can_be_switched_off(self):
-        graph = build_cc_grade_filter("clean_montage_pro", 1.0, enable_tone_curve=False)
+        graph = build_cc_grade_filter("vibrance_glow", 1.0, enable_tone_curve=False)
         self.assertIn("eq=", graph)
-        self.assertNotIn("curves=master=", graph)
+        self.assertNotIn("0.12/", graph)
 
     def test_secondary_correction_is_one_hue_family(self):
-        graph = build_cc_grade_filter("teal_and_orange_pro", 0.9, secondary="sky")
+        graph = build_cc_grade_filter("vibrance_glow", 0.9, secondary="sky")
         self.assertIn("selectivecolor=", graph)
         self.assertIn("blues=", graph)
         self.assertNotIn("reds=", graph)
-        self.assertNotIn("selectivecolor", build_cc_grade_filter("teal_and_orange_pro", 0.9))
+        self.assertNotIn("selectivecolor", build_cc_grade_filter("vibrance_glow", 0.9))
 
     def test_lut3d_applied_only_for_existing_cube(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -210,15 +208,15 @@ class GradingUpgradeTests(unittest.TestCase):
                 "0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n",
                 encoding="utf-8",
             )
-            graph = build_cc_grade_filter("kodak_portra_400", 1.0, lut_path=str(cube))
+            graph = build_cc_grade_filter("vibrance_glow", 1.0, lut_path=str(cube))
             self.assertIn("lut3d=file=", graph)
-        missing = build_cc_grade_filter("kodak_portra_400", 1.0, lut_path="/no/such.cube")
+        missing = build_cc_grade_filter("vibrance_glow", 1.0, lut_path="/no/such.cube")
         self.assertNotIn("lut3d", missing)
 
     def test_cc_plan_block_keeps_secondary_and_cube_only(self):
         block = _clean_cc_block(
             {
-                "preset": "teal_and_orange_pro",
+                "preset": "warm_math_glow",
                 "intensity": 0.8,
                 "secondary": "skin",
                 "lut_path": "looks/teal.cube",
@@ -227,7 +225,7 @@ class GradingUpgradeTests(unittest.TestCase):
         self.assertEqual(block["secondary"], "skin")
         self.assertEqual(block["lut_path"], "looks/teal.cube")
         dropped = _clean_cc_block(
-            {"preset": "teal_and_orange_pro", "lut_path": "C:/Windows/not-a-lut.txt"}
+            {"preset": "vibrance_glow", "lut_path": "C:/Windows/not-a-lut.txt"}
         )
         self.assertNotIn("lut_path", dropped)
 

@@ -288,19 +288,20 @@ def generate_beat_synced_keyframes(
             ],
         }
 
+    # Planner keyframes are always normalised to 0..1 clip-local time.
+    beats_norm = [min(1.0, max(0.0, b / duration)) for b in beat_times]
     keyframes: list[dict[str, float]] = [{"time": 0.0, "speed": 1.0}]
-    for i, beat in enumerate(beat_times):
+    for beat in beats_norm:
         ramp_start = max(0.0, beat - ramp_duration_ratio)
-        keyframes.append({"time": ramp_start, "speed": fast_speed})
-        ramp_end = min(beat + ramp_duration_ratio, duration)
-        keyframes.append({"time": ramp_end, "speed": 1.0})
+        keyframes.append({"time": round(ramp_start, 4), "speed": fast_speed})
+        ramp_end = min(1.0, beat + ramp_duration_ratio)
+        keyframes.append({"time": round(ramp_end, 4), "speed": 1.0})
 
-    last_beat = beat_times[-1]
-    if last_beat < duration - 0.1:
-        keyframes.append({"time": duration, "speed": 1.0})
-    else:
-        if keyframes[-1]["time"] < 1.0:
-            keyframes.append({"time": 1.0, "speed": 1.0})
+    last_beat = beats_norm[-1]
+    if last_beat < 1.0 - 1e-6:
+        keyframes.append({"time": 1.0, "speed": 1.0})
+    elif keyframes[-1]["time"] < 1.0:
+        keyframes.append({"time": 1.0, "speed": 1.0})
 
     keyframes.sort(key=lambda k: k["time"])
     deduped: list[dict[str, float]] = []

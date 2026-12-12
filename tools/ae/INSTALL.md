@@ -83,7 +83,7 @@ Notes:
 
 | File | Purpose |
 |------|--------|
-| `GHXZ_Lightweight_Toolkit.jsx` | Dockable panel: beats, shake, flashes, master look, studio tools, cutout rig, 50 CC + Enhance, expression sliders and the 30-preset Premium Text Bundle |
+| `GHXZ_Lightweight_Toolkit.jsx` | Dockable panel: beats, shake, flashes, master look, studio tools, cutout rig, 4 CC + Enhance, expression sliders and the 30-preset Premium Text Bundle |
 | `GHXZ_Expressions_CheatSheet.txt` | Ready-to-paste native expressions |
 | `../ffmpeg/crisp_export.bat` | Windows post-render sharpen + encode |
 | `../ffmpeg/crisp_export.sh` | macOS / Linux post-render script |

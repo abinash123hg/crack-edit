@@ -379,7 +379,7 @@
   "enable_bezier_ramp": false,
   "speed_ramp_easing": "smoothstep",
   "cc": {
-    "preset": "teal_and_orange_pro",
+    "preset": "vibrance_glow",
     "intensity": 1.0,
     "enhancers": {
       "denoise_smooth": 0.0,

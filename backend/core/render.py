@@ -563,6 +563,7 @@ def _grade_filter_for_plan(plan: dict[str, Any]) -> str:
         return build_cc_grade_filter(
             preset_id,
             cc.get("intensity", 1.0),
+            params=cc.get("params"),
             enable_4k_clarity=enhancers.get("4k_clarity_enhance", 0.0),
             enable_halation=enhancers.get("highlight_halation", 0.0),
             enable_denoise=enhancers.get("denoise_smooth", 0.0),
@@ -575,7 +576,7 @@ def _grade_filter_for_plan(plan: dict[str, Any]) -> str:
     if build_grade_filter is None:
         return ""
     return build_grade_filter(
-        str(plan.get("style") or plan.get("niche") or "cinematic_luxury")
+        str(plan.get("style") or plan.get("niche") or "vibrance_glow")
     )
 
 

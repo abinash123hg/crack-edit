@@ -382,7 +382,7 @@ def evaluate_video(
 
 
 def validate_cc_filter_graphs() -> dict[str, Any]:
-    """Compile all 50 CC presets and all 6 enhancers through FFmpeg.
+    """Compile all 4 CC presets and all 6 enhancers through FFmpeg.
 
     Each graph is run over a tiny lavfi source with ``-f null``, which is the
     cheapest way to prove FFmpeg accepts the syntax.  Returns a report whose
@@ -398,17 +398,17 @@ def validate_cc_filter_graphs() -> dict[str, Any]:
     probes.extend(
         [
             ("enhance:4k_clarity_enhance",
-             build_cc_grade_filter("teal_and_orange_pro", 0.9, enable_4k_clarity=0.7)),
+             build_cc_grade_filter("warm_math_glow", 0.9, enable_4k_clarity=0.7)),
             ("enhance:highlight_halation",
-             build_cc_grade_filter("teal_and_orange_pro", 0.9, enable_halation=0.6)),
+             build_cc_grade_filter("warm_math_glow", 0.9, enable_halation=0.6)),
             ("enhance:denoise_smooth",
-             build_cc_grade_filter("teal_and_orange_pro", 0.9, enable_denoise=0.5)),
+             build_cc_grade_filter("warm_math_glow", 0.9, enable_denoise=0.5)),
             ("enhance:deband_clean",
-             build_cc_grade_filter("teal_and_orange_pro", 0.9, enable_deband=True)),
+             build_cc_grade_filter("warm_math_glow", 0.9, enable_deband=True)),
             ("enhance:film_grain",
-             build_cc_grade_filter("teal_and_orange_pro", 0.9, enable_film_grain=0.4)),
+             build_cc_grade_filter("warm_math_glow", 0.9, enable_film_grain=0.4)),
             ("enhance:cinematic_vignette",
-             build_cc_grade_filter("teal_and_orange_pro", 0.9, enable_vignette=0.5)),
+             build_cc_grade_filter("warm_math_glow", 0.9, enable_vignette=0.5)),
         ]
     )
 
@@ -441,7 +441,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--video", help="rendered video to validate")
     parser.add_argument(
         "--cc-selftest", action="store_true",
-        help="compile all 50 CC presets + 6 enhancers and exit",
+        help="compile all 4 CC presets + 6 enhancers and exit",
     )
     parser.add_argument("--plan", help="edit plan JSON (segments/beats/bass hits)")
     parser.add_argument("--beats", help="comma-separated onset times (overrides plan)")

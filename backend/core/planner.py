@@ -6,7 +6,13 @@ import re
 from pathlib import Path
 from typing import Any, Sequence
 
-from .grade import CC_PRESETS, ENHANCERS, canonical_enhancer
+from .grade import (
+    CC_PRESETS,
+    DEFAULT_CC_PRESET,
+    ENHANCERS,
+    canonical_enhancer,
+    normalize_cc_params,
+)
 from .media import MediaError
 
 # ---------------------------------------------------------------------------
@@ -100,146 +106,85 @@ def resolve_style(prompt: str | None = None, style: str | None = None) -> str:
         return "cinematic_luxury"
     return "velocity_punch"
 
-# --- CC Preset keyword mapping ---
+# --- CC Preset keyword mapping (mood / energy -> one of four pro CCs) ---
 CC_PRESET_KEYWORDS: dict[str, str] = {
-    "phonk": "obsidian_phonk",
-    "obsidian": "obsidian_phonk",
-    "cold steel": "cold_steel_4k",
-    "icy": "cold_steel_4k",
-    "void": "void_contrast",
-    "abyss": "abyss_cobalt",
-    "blood moon": "blood_moon",
-    "crimson night": "crimson_night",
-    "shadow chrome": "shadow_chrome",
-    "dark emerald": "dark_emerald_noir",
-    "valorant": "valorant_neon",
-    "4k crystal": "4k_crystal_sharp",
-    "hyper sat": "hyper_saturation",
-    "cyber glitch": "cyber_glitch_violet",
-    "esports": "esports_broadcast",
-    "warzone": "warzone_tactical",
-    "apex": "apex_vibrant",
-    "neon overdrive": "neon_overdrive",
-    "ultra hdr": "ultra_hdr_pop",
-    "clean montage": "clean_montage_pro",
-    "amv": "amv_dream_glow",
-    "anime": "amv_dream_glow",
-    "sakura": "sakura_warmth",
-    "emerald aura": "emerald_aura",
-    "velvet violet": "velvet_violet",
-    "manga ink": "manga_ink_contrast",
-    "shonen fire": "shonen_fire",
-    "icy katana": "icy_katana",
-    "sunset amv": "sunset_nostalgia_amv",
-    "cyber tokyo": "cyber_tokyo_night",
-    "pastel cloud": "pastel_cloud",
-    "teal and orange": "teal_and_orange_pro",
-    "clean luxury": "clean_luxury_reel",
-    "golden hour": "golden_hour_glow",
-    "moody travel": "moody_travel_vlog",
-    "arctic": "arctic_clean",
-    "warm coffee": "warm_coffee_aesthetic",
-    "sunset drive": "sunset_drive",
-    "editorial fashion": "editorial_fashion",
-    "tropical aqua": "tropical_aqua",
-    "soft portrait": "soft_portrait_skin",
-    "kodak gold": "kodak_gold_2383",
-    "kodak portra": "kodak_portra_400",
-    "cinestill": "cinestill_800t",
-    "fuji superia": "fuji_superia_400",
-    "vintage vhs": "vintage_vhs_90s",
-    "bleach bypass": "bleach_bypass_cinema",
-    "bw noir": "bw_noir_silver",
-    "bw soft": "bw_soft_documentary",
-    "sepia": "sepia_archive",
-    "retro 70s": "retro_70s_sunfade",
-    "sunfade": "retro_70s_sunfade",
-    # Extra natural-language aliases
-    "fragmovie": "valorant_neon",
-    "frag movie": "valorant_neon",
-    "tournament": "esports_broadcast",
-    "viral reel": "clean_luxury_reel",
-    "instagram reel": "clean_luxury_reel",
-    "tech reel": "arctic_clean",
-    "car edit": "cold_steel_4k",
-    "vlog": "moody_travel_vlog",
-    "travel": "moody_travel_vlog",
-    "portrait": "soft_portrait_skin",
-    "fashion": "editorial_fashion",
-    "aesthetic": "warm_coffee_aesthetic",
-    "anime glow": "amv_dream_glow",
-    "dream glow": "amv_dream_glow",
-    "velocity edit": "manga_ink_contrast",
-    "film look": "kodak_gold_2383",
-    "film emulation": "kodak_portra_400",
-    "film": "kodak_portra_400",
-    "vhs": "vintage_vhs_90s",
-    "black and white": "bw_noir_silver",
-    "monochrome": "bw_noir_silver",
-    "noir": "bw_noir_silver",
-    "vintage": "retro_70s_sunfade",
-    "retro": "retro_70s_sunfade",
-    "cinestill": "cinestill_800t",
-    "halation film": "cinestill_800t",
+    # Vibrance Glow: clean, bright, social, high-saturation energy (default)
+    "vibrance glow": "vibrance_glow",
+    "vibrance": "vibrance_glow",
+    "vibrant": "vibrance_glow",
+    "bright": "vibrance_glow",
+    "saturation": "vibrance_glow",
+    "clean": "vibrance_glow",
+    "social": "vibrance_glow",
+    "viral": "vibrance_glow",
+    "vlog": "vibrance_glow",
+    "music video": "vibrance_glow",
+    "high energy": "vibrance_glow",
+    "phonk": "vibrance_glow",
+    "gaming": "vibrance_glow",
+    "fragmovie": "vibrance_glow",
+    "frag movie": "vibrance_glow",
+    "esports": "vibrance_glow",
+    "anime": "vibrance_glow",
+    "amv": "vibrance_glow",
+    # Haze Contrast: filmic, atmospheric, soft, documentary
+    "haze contrast": "haze_contrast",
+    "haze": "haze_contrast",
+    "filmic": "haze_contrast",
+    "film look": "haze_contrast",
+    "cinematic": "haze_contrast",
+    "documentary": "haze_contrast",
+    "docu": "haze_contrast",
+    "storytelling": "haze_contrast",
+    "atmospheric": "haze_contrast",
+    "dreamy": "haze_contrast",
+    "soft": "haze_contrast",
+    "travel": "haze_contrast",
+    "moody": "haze_contrast",
+    # Dark Film Vignette: dark, noir, dramatic, horror
+    "dark film vignette": "dark_film_vignette",
+    "dark film": "dark_film_vignette",
+    "dark": "dark_film_vignette",
+    "noir": "dark_film_vignette",
+    "black": "dark_film_vignette",
+    "horror": "dark_film_vignette",
+    "dramatic": "dark_film_vignette",
+    "grunge": "dark_film_vignette",
+    "night": "dark_film_vignette",
+    "thriller": "dark_film_vignette",
+    "moody dark": "dark_film_vignette",
+    # Warm Math Glow: warm, golden, luxury, fashion
+    "warm math glow": "warm_math_glow",
+    "warm math": "warm_math_glow",
+    "warm": "warm_math_glow",
+    "gold": "warm_math_glow",
+    "golden": "warm_math_glow",
+    "sunset": "warm_math_glow",
+    "sunrise": "warm_math_glow",
+    "amber": "warm_math_glow",
+    "luxury": "warm_math_glow",
+    "premium": "warm_math_glow",
+    "fashion": "warm_math_glow",
+    "beauty": "warm_math_glow",
+    "teal and orange": "warm_math_glow",
+    "teal & orange": "warm_math_glow",
 }
 
 # --- CC Enhance Suite defaults per preset ---
 CC_ENHANCE_DEFAULTS: dict[str, list[str]] = {
-    # Dark, Moody & Phonk: deband + film grain + vignette for gradient smoothness
-    "obsidian_phonk": ["deband", "film_grain", "vignette"],
-    "midnight_teal": ["deband", "film_grain", "vignette"],
-    "abyss_cobalt": ["deband", "film_grain", "vignette"],
-    "blood_moon": ["deband", "film_grain"],
-    "shadow_chrome": ["film_grain"],
-    "dark_emerald_noir": ["deband", "film_grain", "vignette"],
-    "graphite_matte": ["vignette"],
-    "crimson_night": ["deband"],
-    "cold_steel_4k": ["4k_clarity_enhance"],
-    "void_contrast": ["deband", "film_grain"],
-    # Gaming, Fragmovie & High-Contrast 4K: 4k clarity + sharpening
-    "valorant_neon": ["4k_clarity_enhance"],
-    "4k_crystal_sharp": ["4k_clarity_enhance"],
-    "hyper_saturation": ["4k_clarity_enhance"],
-    "cyber_glitch_violet": ["4k_clarity_enhance"],
-    "esports_broadcast": ["4k_clarity_enhance"],
-    "warzone_tactical": ["deband", "4k_clarity_enhance"],
-    "apex_vibrant": ["4k_clarity_enhance"],
-    "neon_overdrive": ["4k_clarity_enhance"],
-    "ultra_hdr_pop": ["4k_clarity_enhance", "halation"],
-    "clean_montage_pro": ["4k_clarity_enhance"],
-    # Anime / AMV & Velocity Edges: deband + film grain + halation for crisp lines
-    "amv_dream_glow": ["deband", "film_grain", "halation"],
-    "sakura_warmth": ["film_grain"],
-    "emerald_aura": ["deband", "film_grain"],
-    "velvet_violet": ["halation", "film_grain"],
-    "manga_ink_contrast": ["deband"],
-    "shonen_fire": ["halation", "4k_clarity_enhance"],
-    "icy_katana": ["4k_clarity_enhance", "halation"],
-    "sunset_nostalgia_amv": ["film_grain"],
-    "cyber_tokyo_night": ["4k_clarity_enhance", "halation"],
-    "pastel_cloud": ["film_grain"],
-    # Cinematic Reels, Vlogs & Social Viral: vignette + clarity as needed
-    "teal_and_orange_pro": ["vignette"],
-    "clean_luxury_reel": ["4k_clarity_enhance"],
-    "golden_hour_glow": ["film_grain", "vignette"],
-    "moody_travel_vlog": ["film_grain", "vignette"],
-    "arctic_clean": ["4k_clarity_enhance"],
-    "warm_coffee_aesthetic": ["film_grain"],
-    "sunset_drive": ["halation", "vignette"],
-    "editorial_fashion": ["4k_clarity_enhance"],
-    "tropical_aqua": ["4k_clarity_enhance"],
-    "soft_portrait_skin": ["film_grain"],
-    # Film Emulation, Vintage & Retro: film grain + deband as needed
-    "kodak_gold_2383": ["film_grain"],
-    "kodak_portra_400": ["film_grain"],
-    "cinestill_800t": ["halation", "film_grain"],
-    "fuji_superia_400": ["film_grain"],
-    "vintage_vhs_90s": ["deband", "film_grain", "vignette"],
-    "bleach_bypass_cinema": ["deband"],
-    "bw_noir_silver": ["deband"],
-    "bw_soft_documentary": ["deband", "film_grain"],
-    "sepia_archive": ["film_grain", "vignette"],
-    "retro_70s_sunfade": ["film_grain", "vignette"],
+    "vibrance_glow": ["4k_clarity_enhance"],
+    "haze_contrast": ["deband"],
+    "dark_film_vignette": ["deband"],
+    "warm_math_glow": ["vignette"],
+}
+
+# Edit styles map to a mood-appropriate default when the prompt says nothing.
+STYLE_PRESET_DEFAULTS: dict[str, str] = {
+    "velocity_punch": "vibrance_glow",
+    "saas_motion": "vibrance_glow",
+    "anime_amv": "vibrance_glow",
+    "docu_storytelling": "haze_contrast",
+    "cinematic_luxury": "warm_math_glow",
 }
 
 # Prompt phrases that switch an enhancer on whatever preset was chosen.
@@ -270,11 +215,10 @@ CC_ENHANCE_ORDER: list[str] = [
 
 
 def resolve_cc_preset(prompt: str | None = None, style: str | None = None, niche: str | None = None) -> tuple[str, dict[str, list[str]]]:
-    """Resolve a CC preset ID and automatic enhancer defaults from user input.
+    """Resolve one of the four pro CC presets plus enhancer defaults.
 
-    Returns ``(preset_id, enhancer_defaults)`` where ``enhancer_defaults``
-    is a list of enhancer names (e.g. ``["deband", "film_grain"]``) that should
-    be auto-enabled for the selected preset's category.
+    Returns ``(preset_id, enhancer_defaults)``.  Explicit ids win, then prompt
+    keywords, then the edit style's mood profile, then ``vibrance_glow``.
     """
     text = (prompt or "").lower() if prompt else ""
 
@@ -297,9 +241,17 @@ def resolve_cc_preset(prompt: str | None = None, style: str | None = None, niche
             if preset_id:
                 break
     if not preset_id:
-        preset_id = _match_keyword(text) or "obsidian_phonk"
+        preset_id = _match_keyword(text) or ""
+    if not preset_id:
+        for candidate in (style, niche):
+            key = str(candidate or "").strip().lower()
+            if key in STYLE_PRESET_DEFAULTS:
+                preset_id = STYLE_PRESET_DEFAULTS[key]
+                break
+    if not preset_id:
+        preset_id = DEFAULT_CC_PRESET
 
-    # Category defaults, plus any enhancer the prompt explicitly asked for.
+    # Preset defaults, plus any enhancer the prompt explicitly asked for.
     enhancers = {
         canonical_enhancer(name) for name in CC_ENHANCE_DEFAULTS.get(preset_id, [])
     }
@@ -971,6 +923,13 @@ def build_plan(
             "measured_from": INTRO_SECONDS,
         }
 
+    auto_fx: dict[str, Any] = {}
+    fx_mode = str(niche_params.get("cutout_fx_mode") or "")
+    if niche in {"velocity_punch", "anime_amv"}:
+        auto_fx["glow"] = {"intensity": 0.55 if fx_mode == "saber_glow" else 0.35}
+    if cinematic:
+        auto_fx.setdefault("glow", {"intensity": 0.25})
+
     plan: dict[str, Any] = {
         "version": 8,
         "duration": round(duration, 3),
@@ -1009,6 +968,7 @@ def build_plan(
             }
         ),
         "fps": fps,
+        "fx": auto_fx,
         "notes": [
             "Beat markers are estimates from audio energy.",
             "Only one camera/zoom style is applied.",
@@ -1164,6 +1124,7 @@ def _clean_cc_block(value: Any) -> dict[str, Any] | None:
         "preset": preset_id,
         "intensity": round(intensity, 3),
         "enhancers": enhancers,
+        "params": normalize_cc_params(preset_id, value.get("params")),
         "explicit_preset": value.get("explicit_preset") is True and bool(preset_id),
         "auto_enhancers": [str(item) for item in auto if isinstance(item, str)]
         if isinstance(auto, list) else [],

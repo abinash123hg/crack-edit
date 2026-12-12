@@ -35,7 +35,7 @@ unchanged. The response exposes `shot_selection.long_video` and
 `shot_selection.method`. Beat sync is still an energy estimate, so always watch
 the export before delivering it.
 
-A companion After Effects panel ships in `tools/ae/`: a 50-preset CC pack with
+A companion After Effects panel ships in `tools/ae/`: a 4-preset pro CC pack with
 an Enhance Suite, and 54 native premium text presets (kinetic, cinematic,
 social, glitch, fire & burn, neon glow & shade, chrome/foil, karaoke captions,
 flip/stretch/wave, retro/echo). Those are After Effects tools only. The FFmpeg

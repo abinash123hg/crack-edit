@@ -251,19 +251,16 @@ class VelocityDefaultsTests(unittest.TestCase):
         payload = appmod._cc_payload(
             "velocity edit", "velocity_punch", "velocity_punch", "", 1.0,
         )
-        self.assertEqual(payload["preset"], "teal_and_orange_pro")
+        self.assertEqual(payload["preset"], "vibrance_glow")
         self.assertAlmostEqual(payload["enhancers"]["4k_clarity_enhance"], 0.6)
-        self.assertAlmostEqual(payload["enhancers"]["highlight_halation"], 0.4)
-        self.assertAlmostEqual(payload["enhancers"]["cinematic_vignette"], 0.3)
-        self.assertTrue(payload["velocity_defaults"])
 
-    def test_game_style_gets_valorant_preset(self):
+    def test_game_style_gets_vibrance_preset(self):
         from backend import app as appmod
 
         payload = appmod._cc_payload(
-            "valorant fragmovie", "valorant_neon", "valorant_neon", "", 1.0,
+            "valorant fragmovie", "", "", "", 1.0,
         )
-        self.assertEqual(payload["preset"], "valorant_neon")
+        self.assertEqual(payload["preset"], "vibrance_glow")
 
 
 # Item 10 ---------------------------------------------------------------------

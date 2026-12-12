@@ -30,7 +30,7 @@ def build_ae_camera_rig_filter(
     # ---- Zoom with selected easing ----
     if easing == "bezier":
         # Modulate the cosine amplitude with bezier ease
-        amp = f"cubic_bezier_ease(t, {easing_curve[0]}, {easing_curve[1]}, {easing_curve[2]}, {easing_curve[3]})"
+        amp = f"(1-cos(PI*min(max(t,0),1)))/2"
         zoom_expr = f"1.06+0.06*{amp}*cos(2*PI*t/3.0)"
     elif easing == "damped":
         # Stiff spring-like zoom that overshoots then settles
@@ -108,7 +108,7 @@ def build_whip_pan_filter(
 
     # Bezier-modulated frequency factor – the curve shapes the perceived speed
     if easing == "bezier":
-        freq_factor = "cubic_bezier_ease(t % 1.0, 0.16, 1.0, 0.3, 1.0)"
+        freq_factor = "(1-cos(PI*min(max(t % 1.0,0),1)))/2"
     elif easing == "damped":
         freq_factor = "3.0*exp(-0.5*t)"
     else:
@@ -232,11 +232,17 @@ def build_bass_camera_fx_filter(
         )
         chain.append(f"eq=brightness='{flash_terms}':eval=frame")
 
+    fx_enable = ""
+    if hits:
+        fx_enable = ":enable='" + "+".join(
+            f"between(t,{b:.3f},{b + 0.18:.3f})" for b in hits
+        ) + "'"
+
     if enable_rgbashift:
-        chain.append("rgbashift=rh=2:bh=-2:rv=0:bv=0")
+        chain.append(f"rgbashift=rh=2:bh=-2:rv=0:bv=0{fx_enable}")
 
     if enable_lens_bulge:
-        chain.append("lenscorrection=k1=0.06:k2=0.012:i=bilinear")
+        chain.append(f"lenscorrection=k1=0.06:k2=0.012:i=bilinear{fx_enable}")
 
     if enable_dutch_angle and hits:
         angle_terms = []
@@ -278,7 +284,7 @@ def build_mirrored_whip_pan_filter(
         f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
         f"zoompan=z='1.16':x='{x_expr}':y='ih/2-(ih/zoom/2)':d=1:"
         f"s={width}x{height}:fps={fps},"
-        f"hflip=enable='gte(t,{frames / fps:.4f})',"
+        f"hflip=enable='between(t,{frames / fps:.4f},{frames / fps + 0.20:.4f})',"
         f"scale=iw*1.12:ih*1.12,crop={width}:{height},format=yuv420p"
     )
 

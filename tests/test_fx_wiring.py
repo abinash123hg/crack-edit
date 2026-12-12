@@ -362,7 +362,7 @@ class CCGradeRenderTests(unittest.TestCase):
             clip = make_clip(Path(tmp) / "in.mp4")
             out = Path(tmp) / "out.mp4"
             result = apply_cc_grade(
-                clip, out, "obsidian_phonk", 0.8,
+                clip, out, "vibrance_glow", 0.8,
                 enhancers=[
                     "deband", "4k_clarity", "halation",
                     "film_grain", "vignette", "denoise",
@@ -377,7 +377,7 @@ class CCGradeRenderTests(unittest.TestCase):
         graph = _grade_filter_for_plan(
             {
                 "cc": {
-                    "preset": "teal_and_orange_pro",
+                    "preset": "warm_math_glow",
                     "intensity": 1.0,
                     "enhancers": {"deband_clean": 1.0},
                 }

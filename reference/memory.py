@@ -176,7 +176,7 @@ STYLES: dict[str, dict[str, Any]] = {
         "has_caption": False,
         "text_style": None,
         "text_motion": None,
-        "cc_preset": "teal_and_orange_pro",
+        "cc_preset": "warm_math_glow",
         "watermark_text": "GNMS EDITZ",
         "watermark_style": "vertical_corner_lock",
         "watermark_position": "vertical_left",
@@ -189,7 +189,7 @@ STYLES: dict[str, dict[str, Any]] = {
         "has_caption": True,
         "text_style": "impact",
         "text_motion": "slam",
-        "cc_preset": "teal_and_orange_pro",
+        "cc_preset": "warm_math_glow",
         "watermark_text": "GNMS EDITZ",
         "watermark_style": "vertical_corner_lock",
         "watermark_position": "vertical_left",
@@ -202,7 +202,7 @@ STYLES: dict[str, dict[str, Any]] = {
         "has_caption": False,
         "text_style": None,
         "text_motion": None,
-        "cc_preset": "midnight_teal",
+        "cc_preset": "haze_contrast",
         "watermark_text": None,
         "watermark_style": None,
         "watermark_position": None,
@@ -215,7 +215,7 @@ STYLES: dict[str, dict[str, Any]] = {
         "has_caption": False,
         "text_style": None,
         "text_motion": None,
-        "cc_preset": "void_contrast",
+        "cc_preset": "vibrance_glow",
         "watermark_text": "GHXZ",
         "watermark_style": "corner_lock",
         "watermark_position": "corner_br",
@@ -228,7 +228,7 @@ STYLES: dict[str, dict[str, Any]] = {
         "has_caption": True,
         "text_style": "impact",
         "text_motion": "slam",
-        "cc_preset": "midnight_teal",
+        "cc_preset": "haze_contrast",
         "watermark_text": None,
         "watermark_style": None,
         "watermark_position": None,
@@ -241,7 +241,7 @@ STYLES: dict[str, dict[str, Any]] = {
         "has_caption": True,
         "text_style": "gold_luxe",
         "text_motion": "pop",
-        "cc_preset": "void_contrast",
+        "cc_preset": "vibrance_glow",
         "watermark_text": "G",
         "watermark_style": "corner_lock",
         "watermark_position": "corner_br",
@@ -644,7 +644,7 @@ def to_edit_settings(summary: dict[str, Any]) -> dict[str, Any]:
         "slam" if cps >= 0.75 else "fade_up"
     )
     resolved_cc = style_target.get("cc_preset") or (
-        "obsidian_phonk" if cps >= 0.75 else "teal_and_orange_pro"
+        "vibrance_glow" if cps >= 0.75 else "warm_math_glow"
     )
     return {
         "style": style,
