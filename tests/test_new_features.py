@@ -313,7 +313,11 @@ class ApiSurfaceTests(unittest.TestCase):
     def test_routes_include_analyze_render_and_edit(self):
         from backend import app as appmod
 
-        paths = {route.path for route in appmod.app.routes}
+        paths = {
+            getattr(route, "path", "")
+            for route in appmod.app.routes
+            if getattr(route, "path", None)
+        }
         for path in ("/api/analyze", "/api/render", "/api/edit", "/api/presets", "/api/health"):
             self.assertIn(path, paths)
 
